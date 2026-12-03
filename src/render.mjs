@@ -25,6 +25,10 @@ const STATE_LABEL = {
 
 const LANE_COLORS = ["#c792ea", "#f78c6c", "#82aaff", "#ffcb6b", "#c3e88d", "#89ddff"];
 
+export function tabName(pr) {
+  return `pr:${pr.repository.nameWithOwner}#${pr.number}`;
+}
+
 function avatar(person, { size = "md", role = "" } = {}) {
   const state = person.state ?? (person.requested ? "REQUESTED" : "NONE");
   const pending = person.requested && person.state ? " rerequested" : "";
@@ -61,7 +65,7 @@ function avatarMini(viewer) {
 function jiraChip(key, config) {
   if (!key) return "";
   const link = config.jiraBaseUrl
-    ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="_blank" title="Open in Jira">↗</a>`
+    ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="jira:${esc(key)}" title="Open in Jira">↗</a>`
     : "";
   return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
 }
@@ -99,7 +103,7 @@ function card(c, { config, viewer, kind }) {
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
   </div>
-  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
+  <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
   <div class="people">
     ${kind === "review" ? `${avatar(pr.author, { role: "author", size: "lg" })}<span class="arrow">→</span>` : ""}
@@ -131,7 +135,7 @@ function teamRow(c, ctx) {
   return `<li class="row">
   <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
   ${jiraChip(title.jira, ctx.config)}
-  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
+  <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   <span class="spacer"></span>
   ${avatar(pr.author, { role: "author" })}
   <span class="stack-av">${c.people.filter((p) => !p.bot && p.state).map((p) => avatar(p, { size: "sm" })).join("")}</span>

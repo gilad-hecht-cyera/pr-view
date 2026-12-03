@@ -46,6 +46,7 @@ On each card:
 - Hover an avatar to see who it is and when they reviewed.
 - A coloured dot shows CI state. Stacked PRs show `⤷ on #N`.
 - Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
+- Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 
 ## Config
 

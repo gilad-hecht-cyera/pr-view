@@ -238,6 +238,8 @@ describe("render", () => {
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
     assert.match(html, new RegExp(`class="copy num" data-copy="${p.number}"[^>]*>${p.number}<`));
     assert.match(html, /class="copy jira" data-copy="ABC-9"/);
+    assert.match(html, new RegExp(`href="${p.url}" target="pr:o/r#${p.number}"`));
+    assert.doesNotMatch(html, /noopener/);
     assert.match(html, /<body data-version="abc123">/);
     assert.match(html, /id="status"/);
     assert.doesNotMatch(html, /http-equiv="refresh"/);
