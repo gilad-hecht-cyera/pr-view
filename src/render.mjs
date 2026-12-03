@@ -63,7 +63,7 @@ function jiraChip(key, config) {
   const link = config.jiraBaseUrl
     ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="_blank" title="Open in Jira">↗</a>`
     : "";
-  return `<span class="jira"><span class="sel" title="Click to select, then ⌘C">${esc(key)}</span>${link}</span>`;
+  return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
 }
 
 function card(c, { config, viewer, kind }) {
@@ -93,13 +93,13 @@ function card(c, { config, viewer, kind }) {
 
   return `<article class="card${c.ci === "fail" ? " is-failing" : ""}">
   <div class="top">
-    <span class="num sel" title="Click to select, then ⌘C">${pr.number}</span>
+    <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
     ${jiraChip(title.jira, config)}
     <span class="spacer"></span>
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
   </div>
-  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${tags}${esc(title.text)}</a>
+  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
   <div class="people">
     ${kind === "review" ? `${avatar(pr.author, { role: "author", size: "lg" })}<span class="arrow">→</span>` : ""}
@@ -129,9 +129,9 @@ function board(columns, cards, ctx, tone) {
 function teamRow(c, ctx) {
   const { pr, title } = c;
   return `<li class="row">
-  <span class="num sel">${pr.number}</span>
+  <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
   ${jiraChip(title.jira, ctx.config)}
-  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}</a>
+  <a class="title" href="${esc(pr.url)}" target="_blank" rel="noopener">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   <span class="spacer"></span>
   ${avatar(pr.author, { role: "author" })}
   <span class="stack-av">${c.people.filter((p) => !p.bot && p.state).map((p) => avatar(p, { size: "sm" })).join("")}</span>
@@ -225,7 +225,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key once to select it, then ⌘C</span>
+  <span>Click a PR number or Jira key to copy it · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>
@@ -303,6 +303,40 @@ async function refreshNow() {
   await fetch("/refresh", { method: "POST" }).catch(() => {});
 }
 
+const toast = Object.assign(document.createElement("div"), { className: "toast" });
+document.body.append(toast);
+let toastTimer;
+
+function showToast(text) {
+  toast.replaceChildren("Copied ", Object.assign(document.createElement("b"), { textContent: text }));
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 1400);
+}
+
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+}
+
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-copy]");
+  if (!el) return;
+  e.preventDefault();
+  e.stopPropagation();
+  await copy(el.dataset.copy);
+  el.classList.add("copied");
+  setTimeout(() => el.classList.remove("copied"), 1200);
+  showToast(el.dataset.copy);
+});
+
 button.addEventListener("click", refreshNow);
 document.addEventListener("keydown", (e) => {
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
@@ -356,7 +390,29 @@ body {
 }
 a { color: inherit; text-decoration: none; }
 .spacer { flex: 1; }
-.sel { user-select: all; -webkit-user-select: all; cursor: text; position: relative; z-index: 2; }
+.copy {
+  all: unset; position: relative; z-index: 2; cursor: copy; display: inline-flex; align-items: center;
+  border-radius: 6px; outline: 1px dashed transparent; outline-offset: 2px;
+  transition: outline-color .12s, background .12s, color .12s;
+}
+.copy::after {
+  content: "⧉"; display: inline-block; overflow: hidden; width: 0; opacity: 0; margin-left: 0;
+  font: 600 11px var(--sans); color: var(--muted); transition: width .12s, opacity .12s, margin .12s;
+}
+.copy:hover, .copy:focus-visible { outline-color: var(--muted); }
+.copy:hover::after, .copy:focus-visible::after, .copy.copied::after { width: 11px; opacity: 1; margin-left: 4px; }
+.copy.copied { outline-color: var(--ok); }
+.copy.copied::after { content: "✓"; color: var(--ok); }
+.go { display: inline-block; margin-left: 6px; opacity: 0; transform: translate(-3px, 2px); color: var(--muted); transition: opacity .12s, transform .12s; }
+.card:hover .go, .row:hover .go { opacity: 1; transform: none; }
+.card:has(.copy:hover) .go, .row:has(.copy:hover) .go, .card:has(.jira-go:hover) .go { opacity: 0; }
+.toast {
+  position: fixed; left: 50%; bottom: 28px; z-index: 50; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+  padding: 8px 16px; border-radius: 999px; font: 600 13px var(--sans); color: var(--bg);
+  background: var(--text); box-shadow: 0 10px 30px #0006; transition: opacity .18s, transform .18s;
+}
+.toast b { font-family: var(--mono); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .masthead {
   display: flex; align-items: center; gap: 16px; padding: 22px 32px;
@@ -449,11 +505,14 @@ main { padding: 8px 32px 40px; display: grid; gap: 28px; }
 .card .title { font-weight: 600; font-size: 14px; line-height: 1.35; }
 .card:hover .title { color: #fff; }
 @media (prefers-color-scheme: light) { .card:hover .title { color: #000; } }
+.card:has(.copy:hover, .jira-go:hover) { transform: none; box-shadow: none; }
+.card:has(.copy:hover, .jira-go:hover) .title { color: var(--text); }
 
 .top { display: flex; align-items: center; gap: 8px; }
 .num { font: 700 17px var(--mono); letter-spacing: -0.02em; color: var(--text); padding: 0 4px; margin-left: -4px; border-radius: 6px; }
 .num::before { content: "#"; color: var(--faint); font-weight: 500; user-select: none; -webkit-user-select: none; }
 .num:hover { background: var(--line); }
+.jira-wrap { display: inline-flex; align-items: center; position: relative; z-index: 2; }
 .jira {
   display: inline-flex; align-items: center; gap: 2px; font: 600 12px var(--mono);
   color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent);
@@ -552,8 +611,11 @@ details.team .hint { color: var(--faint); font-size: 12px; }
 .row .title { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .row .title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .row:hover .title { color: var(--text); }
+.row:has(.copy:hover) { border-color: transparent; background: var(--panel); }
+.row:has(.copy:hover) .title { color: var(--muted); }
 .row .when { font-size: 11px; color: var(--faint); min-width: 56px; text-align: right; }
 
+.legend kbd { font: 600 11px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
 .legend {
   display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 16px 32px 28px;
   color: var(--faint); font-size: 12px; border-top: 1px solid var(--line);

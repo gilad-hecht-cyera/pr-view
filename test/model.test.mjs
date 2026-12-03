@@ -236,7 +236,8 @@ describe("render", () => {
     const html = render(buildModel({ viewer, results: { mine: [p] } }, {}), {}, { version: "abc123" });
     assert.doesNotMatch(html, /<img src=x/);
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
-    assert.match(html, new RegExp(`class="num sel"[^>]*>${p.number}<`));
+    assert.match(html, new RegExp(`class="copy num" data-copy="${p.number}"[^>]*>${p.number}<`));
+    assert.match(html, /class="copy jira" data-copy="ABC-9"/);
     assert.match(html, /<body data-version="abc123">/);
     assert.match(html, /id="status"/);
     assert.doesNotMatch(html, /http-equiv="refresh"/);

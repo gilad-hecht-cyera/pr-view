@@ -45,7 +45,7 @@ On each card:
 - Avatars are ringed by review state: green ✓ approved, red ± changes, grey … commented, dashed amber ? requested. Bots are small and grey.
 - Hover an avatar to see who it is and when they reviewed.
 - A coloured dot shows CI state. Stacked PRs show `⤷ on #N`.
-- Click the PR number or the Jira key once to select all of it, then press ⌘C. The `#` is not copied. Clicking anywhere else on the card opens the PR.
+- Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
 
 ## Config
 
