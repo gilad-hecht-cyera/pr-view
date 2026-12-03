@@ -1,0 +1,10 @@
+{
+  "defaultLane": "My PRs",
+  "lanes": [
+    { "name": "auto-improve", "branch": "/auto-improve/", "color": "#ffcb6b" }
+  ],
+  "hideLabels": ["agent"],
+  "jiraBaseUrl": "",
+  "extraQualifiers": "",
+  "refreshSeconds": 300
+}

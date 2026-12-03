@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildModel,
+  ciState,
+  classifyMine,
+  classifyReviewing,
+  matchLane,
+  myReview,
+  parseTitle,
+  relativeTime,
+  reviewers,
+} from "../src/model.mjs";
+import { render } from "../src/render.mjs";
+
+const ME = "me";
+const user = (login) => ({ __typename: "User", login, avatarUrl: `https://a/${login}` });
+const bot = (login) => ({ __typename: "Bot", login, avatarUrl: `https://a/${login}` });
+const review = (author, state, oid = "head", at = "2026-12-01T00:00:00Z") => ({
+  state,
+  submittedAt: at,
+  commit: { oid },
+  author,
+});
+
+let seq = 1;
+function pr(overrides = {}) {
+  const n = seq++;
+  return {
+    number: n,
+    title: `[ABC-${n}] Thing ${n}`,
+    url: `https://github.com/o/r/pull/${n}`,
+    isDraft: false,
+    updatedAt: `2026-12-0${(n % 9) + 1}T00:00:00Z`,
+    additions: 1,
+    deletions: 2,
+    reviewDecision: "REVIEW_REQUIRED",
+    mergeable: "MERGEABLE",
+    headRefName: `me/ABC-${n}/x`,
+    baseRefName: "main",
+    headRefOid: "head",
+    repository: { nameWithOwner: "o/r", name: "r" },
+    author: user("alice"),
+    labels: { nodes: [] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+    reviews: { nodes: [] },
+    reviewRequests: { nodes: [] },
+    reviewThreads: { nodes: [] },
+    ...overrides,
+  };
+}
+
+describe("parseTitle", () => {
+  it("splits leading bracket tags and picks the Jira key", () => {
+    assert.deepEqual(parseTitle("[ABC-123][Backend] Skip empty files"), {
+      jira: "ABC-123",
+      tags: ["Backend"],
+      text: "Skip empty files",
+    });
+  });
+
+  it("handles a tag before the Jira key", () => {
+    assert.equal(parseTitle("[WIP][ABC-1] x").jira, "ABC-1");
+  });
+
+  it("falls back to the branch when the title has no key", () => {
+    const t = parseTitle("Someone/abc 42/support block", "someone/ABC-42/support-block");
+    assert.equal(t.jira, "ABC-42");
+    assert.equal(t.text, "Someone/abc 42/support block");
+  });
+
+  it("finds an uppercase key mid-title but ignores lowercase noise", () => {
+    assert.equal(parseTitle("Fix XYZ-77 scoring").jira, "XYZ-77");
+    assert.equal(parseTitle("Add Opus 5.5 models").jira, null);
+  });
+
+  it("parses branches with auto-improve segments", () => {
+    assert.equal(parseTitle("x", "someone/auto-improve/ABC-7/tap-check").jira, "ABC-7");
+  });
+
+  it("keeps the whole title when it is only tags", () => {
+    assert.equal(parseTitle("[WIP]").text, "[WIP]");
+  });
+});
+
+describe("reviewers", () => {
+  it("keeps the latest decisive state over later comments", () => {
+    const p = pr({
+      reviews: {
+        nodes: [review(user("bob"), "CHANGES_REQUESTED"), review(user("bob"), "APPROVED"), review(user("bob"), "COMMENTED")],
+      },
+    });
+    assert.equal(reviewers(p).people[0].state, "APPROVED");
+  });
+
+  it("ignores the author, pending drafts, and marks requests and bots", () => {
+    const p = pr({
+      reviews: { nodes: [review(user("alice"), "COMMENTED"), review(user("carol"), "PENDING"), review(bot("baz"), "COMMENTED")] },
+      reviewRequests: {
+        nodes: [{ requestedReviewer: user("dave") }, { requestedReviewer: { __typename: "Team", name: "Core" } }],
+      },
+    });
+    const { people, teams } = reviewers(p);
+    assert.deepEqual(
+      people.map((x) => [x.login, x.state, x.requested, x.bot]),
+      [
+        ["dave", null, true, false],
+        ["baz", "COMMENTED", false, true],
+      ],
+    );
+    assert.deepEqual(teams, ["Core"]);
+  });
+
+  it("flags a re-request on someone who already reviewed", () => {
+    const p = pr({
+      reviews: { nodes: [review(user("bob"), "APPROVED")] },
+      reviewRequests: { nodes: [{ requestedReviewer: user("bob") }] },
+    });
+    assert.deepEqual(
+      reviewers(p).people.map((x) => [x.state, x.requested]),
+      [["APPROVED", true]],
+    );
+  });
+});
+
+describe("myReview / classifyReviewing", () => {
+  it("is todo when I never reviewed", () => {
+    assert.equal(classifyReviewing(myReview(pr(), ME)), "todo");
+  });
+
+  it("is done when my review is on the current head", () => {
+    const m = myReview(pr({ reviews: { nodes: [review(user(ME), "APPROVED")] } }), ME);
+    assert.equal(m.state, "APPROVED");
+    assert.equal(classifyReviewing(m), "done");
+  });
+
+  it("is rereview when new commits landed after my review", () => {
+    const m = myReview(pr({ reviews: { nodes: [review(user(ME), "COMMENTED", "old")] } }), ME);
+    assert.equal(m.stale, true);
+    assert.equal(classifyReviewing(m), "rereview");
+  });
+
+  it("is rereview when I was re-requested", () => {
+    const m = myReview(
+      pr({
+        reviews: { nodes: [review(user(ME), "CHANGES_REQUESTED")] },
+        reviewRequests: { nodes: [{ requestedReviewer: user(ME) }] },
+      }),
+      ME,
+    );
+    assert.equal(classifyReviewing(m), "rereview");
+  });
+
+  it("does not count my pending (unsubmitted) review", () => {
+    assert.equal(myReview(pr({ reviews: { nodes: [review(user(ME), "PENDING")] } }), ME).reviewed, false);
+  });
+});
+
+describe("classifyMine", () => {
+  it("puts drafts in draft regardless of reviews", () => {
+    assert.equal(classifyMine(pr({ isDraft: true, reviewDecision: "APPROVED" })), "draft");
+  });
+
+  it("needs attention on changes requested", () => {
+    assert.equal(classifyMine(pr({ reviews: { nodes: [review(user("bob"), "CHANGES_REQUESTED")] } })), "attention");
+  });
+
+  it("is approved by review decision even with open threads", () => {
+    assert.equal(classifyMine(pr({ reviewDecision: "APPROVED", reviewThreads: { nodes: [{ isResolved: false }] } })), "approved");
+  });
+
+  it("falls back to human approvals when the repo has no review rules", () => {
+    assert.equal(classifyMine(pr({ reviewDecision: null, reviews: { nodes: [review(user("bob"), "APPROVED")] } })), "approved");
+    assert.equal(classifyMine(pr({ reviewDecision: null, reviews: { nodes: [review(bot("b"), "APPROVED")] } })), "review");
+  });
+
+  it("needs attention on unresolved threads, otherwise in review", () => {
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }] } })), "attention");
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [{ isResolved: true }] } })), "review");
+  });
+});
+
+describe("helpers", () => {
+  it("maps CI rollup states", () => {
+    const ci = (state) => ciState(pr({ commits: { nodes: [{ commit: { statusCheckRollup: state && { state } } }] } }));
+    assert.deepEqual(["SUCCESS", "FAILURE", "ERROR", "PENDING", null].map(ci), ["pass", "fail", "fail", "pending", null]);
+  });
+
+  it("matches lanes by branch, label and base", () => {
+    const lanes = [
+      { name: "auto", branch: "/auto-improve/" },
+      { name: "staging", label: "staging" },
+      { name: "rel", base: "release/" },
+    ];
+    assert.equal(matchLane(pr({ headRefName: "me/auto-improve/ABC-1/x" }), lanes), "auto");
+    assert.equal(matchLane(pr({ labels: { nodes: [{ name: "staging" }] } }), lanes), "staging");
+    assert.equal(matchLane(pr({ baseRefName: "release/1.2" }), lanes), "rel");
+    assert.equal(matchLane(pr(), lanes), null);
+  });
+
+  it("formats relative times", () => {
+    const now = Date.parse("2026-12-03T12:00:00Z");
+    assert.equal(relativeTime("2026-12-03T11:59:30Z", now), "just now");
+    assert.equal(relativeTime("2026-12-03T11:15:00Z", now), "45m ago");
+    assert.equal(relativeTime("2026-12-03T07:00:00Z", now), "5h ago");
+    assert.equal(relativeTime("2026-11-30T12:00:00Z", now), "3d ago");
+  });
+});
+
+describe("buildModel", () => {
+  const viewer = { login: ME, avatarUrl: "https://a/me" };
+
+  it("lanes my PRs, links stacks, dedupes reviewing and team queue", () => {
+    const base = pr({ author: user(ME), headRefName: "me/ABC-1/base" });
+    const stacked = pr({ author: user(ME), headRefName: "me/auto-improve/ABC-2/top", baseRefName: "me/ABC-1/base" });
+    const both = pr();
+    const teamOnly = pr();
+    const model = buildModel(
+      { viewer, results: { mine: [base, stacked], requested: [both], reviewed: [both], team: [both, teamOnly] } },
+      { lanes: [{ name: "auto-improve", branch: "/auto-improve/" }] },
+    );
+    const byNum = Object.fromEntries(model.mine.map((c) => [c.pr.number, c]));
+    assert.equal(byNum[base.number].lane, "My PRs");
+    assert.equal(byNum[stacked.number].lane, "auto-improve");
+    assert.equal(byNum[stacked.number].stackedOn, base.number);
+    assert.deepEqual(model.reviewing.map((c) => c.pr.number), [both.number]);
+    assert.deepEqual(model.team.map((c) => c.pr.number), [teamOnly.number]);
+    assert.deepEqual(model.laneNames, ["My PRs", "auto-improve"]);
+  });
+});
+
+describe("render", () => {
+  it("produces zero-JS HTML with selectable numbers and escaped titles", () => {
+    const viewer = { login: ME, avatarUrl: "https://a/me" };
+    const p = pr({ title: "[ABC-9] <img src=x onerror=alert(1)>", author: user(ME) });
+    const html = render(buildModel({ viewer, results: { mine: [p] } }, {}), { refreshSeconds: 60 });
+    assert.doesNotMatch(html, /<script/i);
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+    assert.match(html, new RegExp(`class="num sel"[^>]*>${p.number}<`));
+    assert.match(html, /http-equiv="refresh" content="60"/);
+  });
+});

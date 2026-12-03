@@ -1,0 +1,14 @@
+{
+  "name": "pr-dash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-JS dashboard of the GitHub PRs you author and review",
+  "bin": { "pr-dash": "bin/pr-dash.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node bin/pr-dash.mjs build",
+    "serve": "node bin/pr-dash.mjs serve",
+    "test": "node --test"
+  }
+}
