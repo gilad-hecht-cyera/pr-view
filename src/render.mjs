@@ -227,20 +227,22 @@ ${refresh > 0 ? `<meta http-equiv="refresh" content="${refresh}">` : ""}
 const CSS = `
 :root {
   color-scheme: dark light;
-  --bg: #16141f;
-  --bg2: #1d1a29;
-  --panel: #232033;
-  --card: #2a2640;
-  --card-hi: #322d4d;
-  --line: #3a3552;
-  --text: #ece9f6;
-  --muted: #9993b4;
-  --faint: #6b6585;
+  --bg: #0f0e15;
+  --bg2: #15131d;
+  --panel: #17151f;
+  --card: #211e2e;
+  --card-hi: #2a263b;
+  --line: #3b3652;
+  --text: #f7f5ff;
+  --muted: #bdb7d6;
+  --faint: #8e88aa;
   --ok: #7ee2a8;
   --bad: #ff7a90;
   --warn: #ffc56b;
-  --info: #82aaff;
-  --violet: #c792ea;
+  --info: #8fb4ff;
+  --violet: #d8adff;
+  --glow-a: 9%;
+  --glow-b: 7%;
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
   --sans: "Inter", ui-sans-serif, -apple-system, "SF Pro Text", system-ui, sans-serif;
 }
@@ -249,6 +251,7 @@ const CSS = `
     --bg: #f5f3fb; --bg2: #ece8f7; --panel: #ffffffaa; --card: #ffffff; --card-hi: #faf8ff;
     --line: #dcd6ee; --text: #221d36; --muted: #6a6386; --faint: #a39dbb;
     --ok: #1f9d5c; --bad: #d63a57; --warn: #c27a00; --info: #3b6ee0; --violet: #8b4fd1;
+    --glow-a: 18%; --glow-b: 14%;
   }
 }
 * { box-sizing: border-box; }
@@ -256,8 +259,8 @@ html { background: var(--bg); }
 body {
   margin: 0; color: var(--text); font: 14px/1.4 var(--sans);
   background:
-    radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--violet) 18%, transparent), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, color-mix(in srgb, var(--info) 14%, transparent), transparent 60%),
+    radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--violet) var(--glow-a), transparent), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, color-mix(in srgb, var(--info) var(--glow-b), transparent), transparent 60%),
     var(--bg);
   background-attachment: fixed;
   min-height: 100vh;
@@ -327,6 +330,7 @@ main { padding: 8px 32px 40px; display: grid; gap: 28px; }
 .col .count { font: 600 11px var(--mono); color: var(--muted); }
 .col .hint { margin-left: auto; color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .col-draft .card { opacity: .72; }
+@media (prefers-color-scheme: dark) { .col-draft .card { opacity: .88; } }
 .empty { color: var(--faint); font-size: 12px; text-align: center; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
 .empty.big { padding: 32px; font-size: 14px; }
 
