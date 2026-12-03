@@ -25,7 +25,7 @@ fragment pr on PullRequest {
       }
     }
   }
-  reviewThreads(first: 60) { nodes { isResolved } }
+  reviewThreads(first: 60) { nodes { isResolved comments(last: 1) { nodes { author { login } } } } }
 }`;
 
 export const SEARCHES = {

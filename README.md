@@ -26,7 +26,7 @@ Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the â†
 | Column    | Rule                                                          |
 |-----------|---------------------------------------------------------------|
 | Draft     | The PR is a draft                                             |
-| Needs you | Changes requested, or unresolved review threads               |
+| Needs you | Changes requested, or open threads you did not reply to last  |
 | Approved  | GitHub review decision is approved (or a human approved)      |
 | In review | Everything else                                               |
 

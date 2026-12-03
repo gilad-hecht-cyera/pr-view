@@ -102,6 +102,13 @@ export function unresolvedThreads(pr) {
   return (pr.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).length;
 }
 
+export function threadsAwaitingAuthor(pr) {
+  const author = pr.author?.login;
+  return (pr.reviewThreads?.nodes ?? []).filter(
+    (t) => !t.isResolved && t.comments?.nodes?.at(-1)?.author?.login !== author,
+  ).length;
+}
+
 export function classifyMine(pr, people = reviewers(pr).people) {
   if (pr.isDraft) return "draft";
   const humans = people.filter((p) => !p.bot);
@@ -111,7 +118,7 @@ export function classifyMine(pr, people = reviewers(pr).people) {
   const approved =
     pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && humans.some((p) => p.state === "APPROVED"));
   if (approved) return "approved";
-  if (unresolvedThreads(pr) > 0) return "attention";
+  if (threadsAwaitingAuthor(pr) > 0) return "attention";
   return "review";
 }
 

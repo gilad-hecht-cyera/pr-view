@@ -6,7 +6,7 @@ const esc = (s) =>
 const MINE_COLUMNS = [
   { id: "draft", name: "Draft", hint: "Not ready yet" },
   { id: "review", name: "In review", hint: "Waiting on reviewers" },
-  { id: "attention", name: "Needs you", hint: "Changes requested or open threads" },
+  { id: "attention", name: "Needs you", hint: "Changes requested or threads awaiting your reply" },
   { id: "approved", name: "Approved", hint: "Ready to merge" },
 ];
 

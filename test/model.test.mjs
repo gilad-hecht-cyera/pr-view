@@ -178,6 +178,17 @@ describe("classifyMine", () => {
     assert.equal(classifyMine(pr({ reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }] } })), "attention");
     assert.equal(classifyMine(pr({ reviewThreads: { nodes: [{ isResolved: true }] } })), "review");
   });
+
+  it("stays in review when the author replied last on every open thread", () => {
+    const thread = (...logins) => ({
+      isResolved: false,
+      comments: { nodes: logins.map((login) => ({ author: { login } })) },
+    });
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [thread("bob", "alice")] } })), "review");
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [thread("alice")] } })), "review");
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [thread("bob", "alice"), thread("bob")] } })), "attention");
+    assert.equal(classifyMine(pr({ reviewThreads: { nodes: [thread("alice", "bob")] } })), "attention");
+  });
 });
 
 describe("helpers", () => {
