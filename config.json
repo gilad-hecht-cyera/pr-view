@@ -6,5 +6,5 @@
   "hideLabels": ["agent"],
   "jiraBaseUrl": "",
   "extraQualifiers": "",
-  "refreshSeconds": 300
+  "pollSeconds": 60
 }

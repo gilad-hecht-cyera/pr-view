@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,25 +7,24 @@ import { parseArgs } from "node:util";
 import { fetchDashboardData, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
+import { createStore } from "../src/store.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    out: { type: "string", short: "o", default: resolve(ROOT, "dist/index.html") },
     config: { type: "string", short: "c", default: resolve(ROOT, "config.json") },
     port: { type: "string", short: "p", default: "7878" },
     help: { type: "boolean", short: "h" },
   },
 });
 
-const USAGE = `pr-view <command>
+const USAGE = `pr-view [serve] [-p 7878] [-c config.json]
 
-  build [-o dist/index.html]   fetch from GitHub and write a static, zero-JS HTML file
-  serve [-p 7878]              serve the same page, re-rendered on each load (30s cache)
+Serves the board at http://localhost:<port>. GitHub is polled in the background,
+so page loads are instant and open tabs update live.
 
-  -c, --config <file>          config file (default: ./config.json)
 Token: $GITHUB_TOKEN, $GH_TOKEN, or \`gh auth token\`.`;
 
 async function loadConfig(path) {
@@ -37,36 +36,60 @@ async function loadConfig(path) {
   }
 }
 
-async function generate(config, token) {
-  const data = await fetchDashboardData({ token, extraQualifiers: config.extraQualifiers });
-  return render(buildModel(data, config), config);
-}
-
-async function build() {
-  const config = await loadConfig(values.config);
-  const html = await generate(config, resolveToken());
-  await mkdir(dirname(values.out), { recursive: true });
-  const tmp = `${values.out}.tmp`;
-  await writeFile(tmp, html);
-  await rename(tmp, values.out);
-  console.log(`wrote ${values.out}`);
-}
-
 async function serve() {
   const token = resolveToken();
-  let cache = { at: 0, html: "" };
+  const config = await loadConfig(values.config);
+  const clients = new Set();
+
+  const broadcast = (snap) => {
+    const msg = `event: state\ndata: ${JSON.stringify(snap)}\n\n`;
+    for (const res of clients) res.write(msg);
+  };
+
+  const store = createStore({
+    intervalMs: (config.pollSeconds ?? 60) * 1000,
+    fetchData: () => fetchDashboardData({ token, extraQualifiers: config.extraQualifiers }),
+    onChange: (snap) => {
+      if (snap.error) console.error(`refresh failed: ${snap.error}`);
+      broadcast(snap);
+    },
+  });
+  store.start();
+
+  setInterval(() => {
+    for (const res of clients) res.write(": ping\n\n");
+  }, 25_000).unref();
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
-    if (url.pathname !== "/") {
-      res.writeHead(404).end();
-      return;
-    }
     try {
-      if (Date.now() - cache.at > 30_000 || url.searchParams.has("fresh")) {
-        const config = await loadConfig(values.config);
-        cache = { at: Date.now(), html: await generate(config, token) };
+      if (req.method === "GET" && url.pathname === "/") {
+        const data = await store.ready();
+        if (!data) throw new Error(store.state.error ?? "no data yet");
+        const html = render(buildModel(data, config), config, {
+          generatedAt: new Date(store.state.fetchedAt),
+          version: store.state.version,
+        });
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
+        return;
       }
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(cache.html);
+      if (req.method === "GET" && url.pathname === "/events") {
+        res.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          connection: "keep-alive",
+        });
+        res.write(`retry: 3000\nevent: state\ndata: ${JSON.stringify(store.snapshot())}\n\n`);
+        clients.add(res);
+        req.on("close", () => clients.delete(res));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/refresh") {
+        store.refresh();
+        res.writeHead(202).end();
+        return;
+      }
+      res.writeHead(404).end();
     } catch (err) {
       console.error(err);
       res.writeHead(502, { "content-type": "text/plain" }).end(String(err.message ?? err));
@@ -75,12 +98,12 @@ async function serve() {
   server.listen(Number(values.port), "127.0.0.1", () => console.log(`http://localhost:${values.port}`));
 }
 
-const command = positionals[0] ?? "build";
-if (values.help || !["build", "serve"].includes(command)) {
+const command = positionals[0] ?? "serve";
+if (values.help || command !== "serve") {
   console.log(USAGE);
   process.exit(values.help ? 0 : 1);
 }
-await (command === "serve" ? serve() : build()).catch((err) => {
+await serve().catch((err) => {
   console.error(err.message ?? err);
   process.exit(1);
 });

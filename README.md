@@ -1,24 +1,23 @@
 # PReView
 
-A single-page board of the GitHub PRs you author and the ones you review. The page has no JavaScript: it is plain HTML and CSS, so you can keep it open from disk.
+A live board of the GitHub PRs you author and the ones you review.
 
-## Why there is a generator
+## How it works
 
-A page with no JavaScript cannot call the GitHub API, and it should not hold your token anyway. So a small Node script (no dependencies) queries GitHub's GraphQL API and writes `dist/index.html`. The page reloads itself every 5 minutes with `<meta http-equiv="refresh">`. If something rebuilds the file in the background, the open tab stays current.
+A small Node server (no dependencies) polls GitHub's GraphQL API in the background, every 60 seconds by default. Page loads render from the cached data, so they are instant. Open tabs subscribe to `/events` (server-sent events) and swap in new content when the data changes, without a full reload.
 
 ## Usage
 
 Needs Node 20+ and a token from `$GITHUB_TOKEN`, `$GH_TOKEN`, or `gh auth token`.
 
 ```sh
-npm run build                  # writes dist/index.html
-open dist/index.html
-
-npm run serve                  # or: live at http://localhost:7878, ?fresh skips the 30s cache
-
-scripts/launchd.sh install     # rebuild every 5 min in the background (PR_VIEW_INTERVAL=seconds)
+npm start                      # http://localhost:7878
+scripts/launchd.sh install     # keep it running in the background (PR_VIEW_PORT=7878)
+scripts/launchd.sh restart     # after pulling changes
 scripts/launchd.sh uninstall
 ```
+
+Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now.
 
 ## What you see
 
@@ -59,7 +58,7 @@ On each card:
 | `hideLabels`     | Label names to leave off cards                                 |
 | `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
 | `extraQualifiers`| Appended to every search, e.g. `org:acme`                      |
-| `refreshSeconds` | Meta refresh interval, `0` turns it off                        |
+| `pollSeconds`    | How often the server polls GitHub                              |
 
 `branch`, `label` and `base` are substring matches against the head branch, an exact label name, and the base branch.
 

@@ -1,14 +1,13 @@
 {
   "name": "pr-view",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Zero-JS dashboard of the GitHub PRs you author and review",
+  "description": "Live board of the GitHub PRs you author and review",
   "bin": { "pr-view": "bin/pr-view.mjs" },
   "engines": { "node": ">=20" },
   "scripts": {
-    "build": "node bin/pr-view.mjs build",
-    "serve": "node bin/pr-view.mjs serve",
+    "start": "node bin/pr-view.mjs serve",
     "test": "node --test"
   }
 }

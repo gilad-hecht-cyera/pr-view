@@ -147,7 +147,7 @@ export function favicon(pending = 0) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8adff"/><stop offset="1" stop-color="#82aaff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><g fill="none" stroke="#16141f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><path d="M18 24v16"/><path d="M46 40V28a8 8 0 0 0-8-8h-6"/><path d="M37 14l-6 6 6 6"/></g>${badge}</svg>`;
 }
 
-export function render(model, config = {}, { generatedAt = new Date() } = {}) {
+export function render(model, config = {}, { generatedAt = new Date(), version = "" } = {}) {
   const { viewer } = model;
   const ctx = { config, viewer };
   const laneColor = (name, i) => config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
@@ -173,7 +173,6 @@ export function render(model, config = {}, { generatedAt = new Date() } = {}) {
     .map(([k, v, label]) => `<span class="stat stat-${k}${v ? "" : " zero"}"><b>${v}</b>${label}</span>`)
     .join("");
 
-  const refresh = config.refreshSeconds ?? 300;
   const stamp = generatedAt.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
   return `<!doctype html>
@@ -181,17 +180,17 @@ export function render(model, config = {}, { generatedAt = new Date() } = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${refresh > 0 ? `<meta http-equiv="refresh" content="${refresh}">` : ""}
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(n(model.reviewing, "todo") + n(model.reviewing, "rereview")))}">
 <title>PReView · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
 <style>${CSS}</style>
+<script type="module">${CLIENT_JS}</script>
 </head>
-<body>
+<body data-version="${esc(version)}">
 <header class="masthead">
   <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · generated ${esc(stamp)}${refresh > 0 ? ` · refreshes every ${Math.round(refresh / 60)}m` : ""}</p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button></p>
   </div>
   <span class="spacer"></span>
   <div class="stats">${stats}</div>
@@ -232,6 +231,87 @@ ${refresh > 0 ? `<meta http-equiv="refresh" content="${refresh}">` : ""}
 </html>
 `;
 }
+
+const CLIENT_JS = `
+const status = document.getElementById("status");
+const label = status.querySelector("span");
+const button = document.getElementById("refresh");
+const TEAM_KEY = "pr-view:team-open";
+let fetchedAt = status.dataset.at;
+let live = { refreshing: false, error: null, connected: false };
+
+function ago(iso) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 10) return "just now";
+  if (s < 60) return s + "s ago";
+  const m = Math.round(s / 60);
+  if (m < 60) return m + "m ago";
+  return Math.round(m / 60) + "h ago";
+}
+
+function paint() {
+  status.className = "status" + (live.refreshing ? " busy" : live.error ? " err" : live.connected ? " live" : " off");
+  if (live.refreshing) label.textContent = "updating…";
+  else if (live.error) label.textContent = "GitHub error, showing data from " + ago(fetchedAt);
+  else if (!live.connected) label.textContent = "server offline, data from " + ago(fetchedAt);
+  else label.textContent = "updated " + ago(fetchedAt);
+  status.title = live.error ?? "Last fetched " + new Date(fetchedAt).toLocaleString();
+  button.disabled = live.refreshing;
+}
+
+function restoreTeam() {
+  const team = document.querySelector("details.team");
+  if (!team) return;
+  team.open = localStorage.getItem(TEAM_KEY) === "1";
+  team.addEventListener("toggle", () => localStorage.setItem(TEAM_KEY, team.open ? "1" : "0"));
+}
+
+async function swap() {
+  const res = await fetch("/", { cache: "no-store" });
+  if (!res.ok) return;
+  const next = new DOMParser().parseFromString(await res.text(), "text/html");
+  const apply = () => {
+    document.querySelector("main").replaceWith(next.querySelector("main"));
+    document.querySelector(".stats").replaceWith(next.querySelector(".stats"));
+    document.title = next.title;
+    document.querySelector("link[rel=icon]").href = next.querySelector("link[rel=icon]").href;
+    document.body.dataset.version = next.body.dataset.version;
+    restoreTeam();
+  };
+  if (document.startViewTransition) document.startViewTransition(apply);
+  else apply();
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.addEventListener("state", (e) => {
+    const s = JSON.parse(e.data);
+    live = { refreshing: s.refreshing, error: s.error, connected: true };
+    if (s.fetchedAt) fetchedAt = s.fetchedAt;
+    if (s.version && s.version !== document.body.dataset.version) swap();
+    paint();
+  });
+  es.onerror = () => {
+    live.connected = false;
+    paint();
+  };
+}
+
+async function refreshNow() {
+  live.refreshing = true;
+  paint();
+  await fetch("/refresh", { method: "POST" }).catch(() => {});
+}
+
+button.addEventListener("click", refreshNow);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
+});
+setInterval(paint, 5000);
+restoreTeam();
+connect();
+paint();
+`;
 
 const CSS = `
 :root {
@@ -288,6 +368,21 @@ a { color: inherit; text-decoration: none; }
 .masthead .me { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 2px var(--violet), 0 0 24px color-mix(in srgb, var(--violet) 50%, transparent); }
 .masthead h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
 .masthead .sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.status { display: inline-flex; align-items: center; gap: 6px; }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.status.live i { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.status.busy i { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+.status.err i, .status.off i { background: var(--bad); }
+.status.err, .status.off { color: var(--bad); }
+.refresh {
+  margin-left: 8px; font: 600 13px var(--sans); color: var(--muted); background: none; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; width: 22px; height: 22px; line-height: 1; padding: 0;
+  transition: color .15s, border-color .15s, transform .4s;
+}
+.refresh:hover { color: var(--text); border-color: var(--muted); transform: rotate(90deg); }
+.refresh:disabled { opacity: .5; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
 .stats { display: flex; gap: 10px; flex-wrap: wrap; }
 .stat {
   display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px;

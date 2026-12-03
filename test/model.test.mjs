@@ -230,15 +230,16 @@ describe("buildModel", () => {
 });
 
 describe("render", () => {
-  it("produces zero-JS HTML with selectable numbers and escaped titles", () => {
+  it("produces HTML with escaped titles, a version, and live status", () => {
     const viewer = { login: ME, avatarUrl: "https://a/me" };
     const p = pr({ title: "[ABC-9] <img src=x onerror=alert(1)>", author: user(ME) });
-    const html = render(buildModel({ viewer, results: { mine: [p] } }, {}), { refreshSeconds: 60 });
-    assert.doesNotMatch(html, /<script/i);
+    const html = render(buildModel({ viewer, results: { mine: [p] } }, {}), {}, { version: "abc123" });
     assert.doesNotMatch(html, /<img src=x/);
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
     assert.match(html, new RegExp(`class="num sel"[^>]*>${p.number}<`));
-    assert.match(html, /http-equiv="refresh" content="60"/);
+    assert.match(html, /<body data-version="abc123">/);
+    assert.match(html, /id="status"/);
+    assert.doesNotMatch(html, /http-equiv="refresh"/);
     assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   });
 
