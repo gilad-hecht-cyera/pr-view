@@ -183,14 +183,14 @@ export function render(model, config = {}, { generatedAt = new Date() } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${refresh > 0 ? `<meta http-equiv="refresh" content="${refresh}">` : ""}
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(n(model.reviewing, "todo") + n(model.reviewing, "rereview")))}">
-<title>PRs · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
+<title>PReView · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
 <style>${CSS}</style>
 </head>
 <body>
 <header class="masthead">
   <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
   <div>
-    <h1>Pull requests</h1>
+    <h1>PReView</h1>
     <p class="sub">@${esc(viewer.login)} · generated ${esc(stamp)}${refresh > 0 ? ` · refreshes every ${Math.round(refresh / 60)}m` : ""}</p>
   </div>
   <span class="spacer"></span>

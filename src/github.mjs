@@ -63,7 +63,7 @@ async function graphql(token, query, variables) {
     headers: {
       authorization: `bearer ${token}`,
       "content-type": "application/json",
-      "user-agent": "pr-dash",
+      "user-agent": "pr-view",
     },
     body: JSON.stringify({ query, variables }),
   });

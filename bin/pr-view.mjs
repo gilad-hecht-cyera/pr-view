@@ -20,7 +20,7 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const USAGE = `pr-dash <command>
+const USAGE = `pr-view <command>
 
   build [-o dist/index.html]   fetch from GitHub and write a static, zero-JS HTML file
   serve [-p 7878]              serve the same page, re-rendered on each load (30s cache)

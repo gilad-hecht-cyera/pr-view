@@ -1,4 +1,4 @@
-# pr-dash
+# PReView
 
 A single-page board of the GitHub PRs you author and the ones you review. The page has no JavaScript: it is plain HTML and CSS, so you can keep it open from disk.
 
@@ -16,7 +16,7 @@ open dist/index.html
 
 npm run serve                  # or: live at http://localhost:7878, ?fresh skips the 30s cache
 
-scripts/launchd.sh install     # rebuild every 5 min in the background (PR_DASH_INTERVAL=seconds)
+scripts/launchd.sh install     # rebuild every 5 min in the background (PR_VIEW_INTERVAL=seconds)
 scripts/launchd.sh uninstall
 ```
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LABEL="com.${USER}.pr-dash"
+LABEL="com.${USER}.pr-view"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-INTERVAL="${PR_DASH_INTERVAL:-300}"
+INTERVAL="${PR_VIEW_INTERVAL:-300}"
 
 case "${1:-}" in
   install)
@@ -19,7 +19,7 @@ case "${1:-}" in
   <key>ProgramArguments</key>
   <array>
     <string>$NODE</string>
-    <string>$ROOT/bin/pr-dash.mjs</string>
+    <string>$ROOT/bin/pr-view.mjs</string>
     <string>build</string>
   </array>
   <key>EnvironmentVariables</key>
