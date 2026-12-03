@@ -11,7 +11,7 @@ import {
   relativeTime,
   reviewers,
 } from "../src/model.mjs";
-import { render } from "../src/render.mjs";
+import { favicon, render } from "../src/render.mjs";
 
 const ME = "me";
 const user = (login) => ({ __typename: "User", login, avatarUrl: `https://a/${login}` });
@@ -239,5 +239,12 @@ describe("render", () => {
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
     assert.match(html, new RegExp(`class="num sel"[^>]*>${p.number}<`));
     assert.match(html, /http-equiv="refresh" content="60"/);
+    assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+  });
+
+  it("badges the favicon with the review count, capped at 9+", () => {
+    assert.doesNotMatch(favicon(0), /<text/);
+    assert.match(favicon(3), />3<\/text>/);
+    assert.match(favicon(12), />9\+<\/text>/);
   });
 });

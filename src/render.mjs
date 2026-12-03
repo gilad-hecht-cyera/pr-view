@@ -139,6 +139,14 @@ function teamRow(c, ctx) {
 </li>`;
 }
 
+export function favicon(pending = 0) {
+  const badge =
+    pending > 0
+      ? `<circle cx="50" cy="14" r="12" fill="#ff7a90" stroke="#16141f" stroke-width="3"/><text x="50" y="20" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="${pending > 9 ? 12 : 17}" font-weight="800" fill="#16141f">${pending > 9 ? "9+" : pending}</text>`
+      : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8adff"/><stop offset="1" stop-color="#82aaff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><g fill="none" stroke="#16141f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><path d="M18 24v16"/><path d="M46 40V28a8 8 0 0 0-8-8h-6"/><path d="M37 14l-6 6 6 6"/></g>${badge}</svg>`;
+}
+
 export function render(model, config = {}, { generatedAt = new Date() } = {}) {
   const { viewer } = model;
   const ctx = { config, viewer };
@@ -174,6 +182,7 @@ export function render(model, config = {}, { generatedAt = new Date() } = {}) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${refresh > 0 ? `<meta http-equiv="refresh" content="${refresh}">` : ""}
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(n(model.reviewing, "todo") + n(model.reviewing, "rereview")))}">
 <title>PRs · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
 <style>${CSS}</style>
 </head>
