@@ -5,8 +5,9 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { createApi } from "../src/api.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { fetchDashboardData, resolveToken } from "../src/github.mjs";
+import { fetchDashboardData, fetchPr, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
 import { createStore } from "../src/store.mjs";
@@ -89,6 +90,14 @@ async function serve() {
   });
   store.start();
 
+  const api = createApi({
+    store,
+    events,
+    boot,
+    currentModel,
+    fetchPr: (ref) => fetchPr({ token, ...ref }),
+  });
+
   setInterval(() => {
     for (const res of clients) res.write(": ping\n\n");
   }, 25_000).unref();
@@ -96,6 +105,7 @@ async function serve() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     try {
+      if (await api(req, res, url)) return;
       if (req.method === "GET" && url.pathname === "/") {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
         const html = render(currentModel(), config, {

@@ -75,6 +75,27 @@ Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`,
 
 `branch`, `label` and `base` are substring matches against the head branch, an exact label name, and the base branch.
 
+## API
+
+JSON routes for scripts and agents, on the same port:
+
+| Route                          | Returns                                              |
+|--------------------------------|------------------------------------------------------|
+| `GET /api/prs`                 | Every PR on the board with role, column, CI, ready   |
+| `GET /api/pr/:owner/:repo/:n`  | One PR fetched live: checks, threads, comments       |
+| `GET /api/events`              | Changes seen between polls, oldest first             |
+
+`/api/pr` options:
+
+- `threads=open|all`: open threads only (default) or resolved ones too.
+- `since=<ISO time>`: only threads, comments and reviews with activity after this time.
+- `author=<text>`: only activity by logins containing this text, e.g. `author=baz`.
+- `checks=problems|all`: failing and pending checks (default) or every check. Counts are always included.
+
+It works for any PR you can read, not only the ones on the board.
+
+`/api/events` options: `since=<cursor>`, `boot=<id>`, `pr=<url or owner/repo#n>`, `kind=ready,ci_failed`. Each response has `cursor` and `boot`: pass them back to get only newer events. When the server restarts it gets a new `boot` and the cursor starts over.
+
 ## Tests
 
 ```sh

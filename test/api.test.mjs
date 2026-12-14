@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { describe, it } from "node:test";
+import { boardJson, checksJson, createApi, parsePrRef, prDetailJson } from "../src/api.mjs";
+import { createEventLog } from "../src/events.mjs";
+import { buildModel } from "../src/model.mjs";
+import { bot, ME, pr, review, user, viewer } from "./fixtures.mjs";
+
+const run = (name, conclusion, extra = {}) => ({
+  __typename: "CheckRun",
+  name,
+  status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+  conclusion,
+  detailsUrl: `https://ci/${name}`,
+  isRequired: false,
+  checkSuite: { workflowRun: { workflow: { name: "CI" } } },
+  ...extra,
+});
+const status = (context, state) => ({ __typename: "StatusContext", context, state, targetUrl: null, isRequired: true });
+const body = (author, text, at) => ({ id: `c-${text}`, url: `https://c/${text}`, createdAt: at, body: text, author });
+
+describe("parsePrRef", () => {
+  it("accepts URLs, owner/repo#n and owner/repo/n", () => {
+    const want = { owner: "acme", repo: "core.js", number: 12, key: "acme/core.js#12" };
+    assert.deepEqual(parsePrRef("https://github.com/acme/core.js/pull/12/files"), want);
+    assert.deepEqual(parsePrRef(" acme/core.js#12 "), want);
+    assert.deepEqual(parsePrRef("acme/core.js/12"), want);
+    assert.deepEqual(parsePrRef("acme/core.js/pull/12"), want);
+  });
+
+  it("rejects anything else", () => {
+    for (const bad of ["", "12", "acme#12", "acme/core", "https://github.com/acme/core/issues/1"]) {
+      assert.equal(parsePrRef(bad), null, bad);
+    }
+  });
+});
+
+describe("checksJson", () => {
+  const rollup = {
+    state: "FAILURE",
+    contexts: {
+      nodes: [
+        run("lint", "SUCCESS"),
+        run("build", null),
+        run("docs", "SKIPPED"),
+        run("unit", "TIMED_OUT", { isRequired: true }),
+        run("e2e", "CANCELLED"),
+        status("deploy", "PENDING"),
+        run("info", "NEUTRAL"),
+      ],
+    },
+  };
+
+  it("counts results and lists only failing and pending, failures and required first", () => {
+    const c = checksJson(rollup);
+    assert.equal(c.state, "FAILURE");
+    assert.deepEqual(c.counts, { pass: 1, fail: 2, pending: 2, skipped: 2 });
+    assert.deepEqual(c.items.map((i) => [i.name, i.result, i.required]), [
+      ["unit", "fail", true],
+      ["e2e", "fail", false],
+      ["deploy", "pending", true],
+      ["build", "pending", false],
+    ]);
+    assert.equal(c.items[0].workflow, "CI");
+    assert.equal(c.items[0].url, "https://ci/unit");
+  });
+
+  it("lists everything with all", () => {
+    assert.equal(checksJson(rollup, { all: true }).items.length, 7);
+  });
+
+  it("handles a missing rollup", () => {
+    assert.deepEqual(checksJson(undefined), { state: null, counts: { pass: 0, fail: 0, pending: 0, skipped: 0 }, items: [] });
+  });
+});
+
+describe("prDetailJson", () => {
+  const baz = bot("baz-reviewer");
+  const raw = (overrides = {}) => ({
+    viewer,
+    pr: {
+      ...pr({ author: user(ME), reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }),
+      state: "OPEN",
+      merged: false,
+      checks: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [run("lint", "SUCCESS")] } } } }] },
+      threads: {
+        nodes: [
+          {
+            id: "t1",
+            isResolved: false,
+            isOutdated: false,
+            path: "a.rs",
+            line: 3,
+            comments: { nodes: [body(baz, "old", "2026-12-01T00:00:00Z"), body(user(ME), "fixed", "2026-12-02T00:00:00Z")] },
+          },
+          { id: "t2", isResolved: true, isOutdated: true, path: "b.rs", line: null, comments: { nodes: [body(baz, "done", "2026-12-03T00:00:00Z")] } },
+          { id: "t3", isResolved: false, isOutdated: false, path: "c.rs", line: 9, comments: { nodes: [body(user("bob"), "nit", "2026-12-04T00:00:00Z")] } },
+        ],
+      },
+      discussion: { nodes: [body(baz, "summary", "2026-12-05T00:00:00Z")] },
+      reviewBodies: {
+        nodes: [
+          { ...body(baz, "", "x"), state: "COMMENTED", submittedAt: "2026-12-05T00:00:00Z" },
+          { ...body(user("bob"), "", "x"), state: "APPROVED", submittedAt: "2026-12-06T00:00:00Z" },
+          { ...body(user("carol"), "draft", "x"), state: "PENDING", submittedAt: null },
+        ],
+      },
+      ...overrides,
+    },
+  });
+
+  it("summarises state and keeps open threads with full context", () => {
+    const d = prDetailJson(raw());
+    assert.equal(d.key, `o/r#${d.number}`);
+    assert.equal(d.role, "mine");
+    assert.equal(d.column, "approved");
+    assert.equal(d.ready, true);
+    assert.equal(d.state, "OPEN");
+    assert.deepEqual(d.threads.map((t) => t.id), ["t1", "t3"]);
+    assert.deepEqual(d.threads[0].comments.map((c) => [c.author, c.bot, c.body]), [
+      ["baz-reviewer", true, "old"],
+      [ME, false, "fixed"],
+    ]);
+    assert.deepEqual(d.reviews.map((r) => [r.author, r.state]), [["bob", "APPROVED"]]);
+    assert.deepEqual(d.comments.map((c) => c.body), ["summary"]);
+  });
+
+  it("filters by author substring, time and resolution", () => {
+    assert.deepEqual(prDetailJson(raw(), { author: "BAZ" }).threads.map((t) => t.id), ["t1"]);
+    assert.deepEqual(prDetailJson(raw(), { author: "baz", threads: "all" }).threads.map((t) => t.id), ["t1", "t2"]);
+    const recent = prDetailJson(raw(), { since: "2026-12-03T12:00:00Z", threads: "all" });
+    assert.deepEqual(recent.threads.map((t) => t.id), ["t3"]);
+    assert.deepEqual(recent.comments.map((c) => c.body), ["summary"]);
+    assert.deepEqual(prDetailJson(raw(), { since: "2026-12-05T12:00:00Z" }).comments, []);
+  });
+
+  it("rejects a bad since", () => {
+    assert.throws(() => prDetailJson(raw(), { since: "yesterday" }), { status: 400 });
+  });
+
+  it("classifies someone else's PR from my review", () => {
+    const d = prDetailJson(raw({ author: user("alice"), reviews: { nodes: [review(user(ME), "APPROVED")] } }));
+    assert.equal(d.role, "reviewing");
+    assert.equal(d.column, "done");
+    assert.equal(d.myReview.state, "APPROVED");
+  });
+});
+
+describe("boardJson", () => {
+  it("flattens the board with roles and columns", () => {
+    const mine = pr({ author: user(ME) });
+    const theirs = pr({ reviewRequests: { nodes: [{ requestedReviewer: user(ME) }] } });
+    const team = pr();
+    const b = boardJson(buildModel({ viewer, results: { mine: [mine], requested: [theirs], team: [team] } }), { cursor: 4 });
+    assert.equal(b.cursor, 4);
+    assert.equal(b.viewer, ME);
+    assert.deepEqual(b.prs.map((p) => [p.number, p.role, p.column]), [
+      [mine.number, "mine", "review"],
+      [theirs.number, "reviewing", "todo"],
+      [team.number, "team", null],
+    ]);
+    assert.equal(b.prs[0].lane, "My PRs");
+    assert.equal(b.prs[0].myReview, undefined);
+    assert.equal(b.prs[1].myReview.reviewed, false);
+  });
+});
+
+async function serve(deps) {
+  const handle = createApi(deps);
+  const server = createServer(async (req, res) => {
+    if (!(await handle(req, res, new URL(req.url, "http://x")))) res.writeHead(418).end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (path, init) => {
+    const res = await fetch(base + path, init);
+    const text = await res.text();
+    return { status: res.status, body: res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text };
+  };
+  return { get, close: () => server.close() };
+}
+
+describe("createApi", () => {
+  const model = buildModel({ viewer, results: { mine: [pr({ author: user(ME) })] } });
+  const store = { ready: async () => true, state: { fetchedAt: "t", error: null } };
+  const events = createEventLog({ now: () => "t" });
+  events.push([
+    { kind: "ready", pr: { key: "Acme/Core#1" } },
+    { kind: "comment", pr: { key: "acme/core#2" } },
+    { kind: "ci_failed", pr: { key: "acme/core#1" } },
+  ]);
+  const deps = (over = {}) => ({ store, events, boot: "b1", currentModel: () => model, fetchPr: async () => null, logError: () => {}, ...over });
+
+  it("serves the board and leaves other paths alone", async () => {
+    const api = await serve(deps());
+    try {
+      const board = await api.get("/api/prs");
+      assert.equal(board.status, 200);
+      assert.equal(board.body.boot, "b1");
+      assert.equal(board.body.cursor, 3);
+      assert.equal(board.body.prs.length, 1);
+      assert.equal((await api.get("/")).status, 418);
+      assert.equal((await api.get("/api/nope")).status, 404);
+      assert.equal((await api.get("/api/prs", { method: "POST" })).status, 405);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("filters events by cursor, PR (case-insensitive) and kind, and resets on another boot", async () => {
+    const api = await serve(deps());
+    try {
+      const ids = async (q) => (await api.get(`/api/events?${q}`)).body.events.map((e) => e.id);
+      assert.deepEqual(await ids(""), [1, 2, 3]);
+      assert.deepEqual(await ids("since=1"), [2, 3]);
+      assert.deepEqual(await ids(`pr=${encodeURIComponent("https://github.com/acme/core/pull/1")}`), [1, 3]);
+      assert.deepEqual(await ids("kind=comment,ci_failed"), [2, 3]);
+      assert.deepEqual(await ids("boot=old&since=3"), [1, 2, 3]);
+      assert.deepEqual(await ids("boot=b1&since=3"), []);
+      assert.equal((await api.get("/api/events?pr=nope")).status, 400);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("fetches PR detail by path, with 404 for unknown PRs and 502 for GitHub errors", async () => {
+    const seen = [];
+    const api = await serve(
+      deps({
+        fetchPr: async (ref) => {
+          seen.push(ref);
+          if (ref.number === 500) throw new Error("GitHub down");
+          return null;
+        },
+      }),
+    );
+    try {
+      assert.equal((await api.get("/api/pr/acme/core/7")).status, 404);
+      assert.deepEqual(seen, [{ owner: "acme", repo: "core", number: 7 }]);
+      const failed = await api.get("/api/pr/acme/core/500");
+      assert.deepEqual(failed, { status: 502, body: { error: "GitHub down" } });
+    } finally {
+      api.close();
+    }
+  });
+});

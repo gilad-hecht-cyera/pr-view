@@ -150,8 +150,9 @@ export function createEventLog({ limit = 1000, now = () => new Date().toISOStrin
       return added;
     },
     since(after = 0, { pr, kinds } = {}) {
+      const key = pr?.toLowerCase();
       return events.filter(
-        (e) => e.id > after && (!pr || e.pr.key === pr) && (!kinds?.length || kinds.includes(e.kind)),
+        (e) => e.id > after && (!key || e.pr.key.toLowerCase() === key) && (!kinds?.length || kinds.includes(e.kind)),
       );
     },
   };

@@ -1,0 +1,233 @@
+import { prKey } from "./events.mjs";
+import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function parsePrRef(input) {
+  const s = String(input ?? "").trim();
+  const m =
+    s.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/) ?? s.match(/^([\w.-]+)\/([\w.-]+)(?:#|\/pull\/|\/)(\d+)$/);
+  if (!m) return null;
+  const [, owner, repo, n] = m;
+  return { owner, repo, number: Number(n), key: `${owner}/${repo}#${n}` };
+}
+
+function reviewerJson(p) {
+  return { login: p.login, state: p.state, requested: p.requested, bot: p.bot, at: p.at };
+}
+
+function core(card, role) {
+  const { pr } = card;
+  return {
+    key: prKey(pr),
+    url: pr.url,
+    number: pr.number,
+    repo: pr.repository.nameWithOwner,
+    title: pr.title,
+    jira: card.title.jira,
+    role,
+    author: pr.author?.login ?? null,
+    draft: pr.isDraft,
+    headRefName: pr.headRefName,
+    baseRefName: pr.baseRefName,
+    headRefOid: pr.headRefOid,
+    ci: card.ci,
+    ready: card.ready,
+    approved: isApproved(pr, card.people),
+    changesRequested: changesRequested(pr, card.people),
+    reviewDecision: pr.reviewDecision,
+    mergeStateStatus: pr.mergeStateStatus ?? null,
+    mergeable: pr.mergeable,
+    unresolvedThreads: card.unresolved,
+    updatedAt: pr.updatedAt,
+    reviewers: card.people.map(reviewerJson),
+    teams: card.teams,
+    ...(role === "mine" ? {} : { myReview: card.me }),
+  };
+}
+
+export function cardJson(card, role) {
+  return { ...core(card, role), column: card.column ?? null, ...(card.lane ? { lane: card.lane } : {}) };
+}
+
+export function boardJson(model, meta = {}) {
+  return {
+    ...meta,
+    viewer: model.viewer.login,
+    prs: [
+      ...model.mine.map((c) => cardJson(c, "mine")),
+      ...model.reviewing.map((c) => cardJson(c, "reviewing")),
+      ...model.team.map((c) => cardJson(c, "team")),
+    ],
+  };
+}
+
+const CHECK_FAIL = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"]);
+const CHECK_ORDER = { fail: 0, pending: 1, pass: 2, skipped: 3 };
+
+export function checkJson(node) {
+  if (node.__typename === "CheckRun") {
+    const result =
+      node.status !== "COMPLETED"
+        ? "pending"
+        : CHECK_FAIL.has(node.conclusion)
+          ? "fail"
+          : node.conclusion === "SKIPPED" || node.conclusion === "NEUTRAL"
+            ? "skipped"
+            : "pass";
+    return {
+      name: node.name,
+      workflow: node.checkSuite?.workflowRun?.workflow?.name ?? null,
+      result,
+      conclusion: node.conclusion ?? node.status,
+      required: Boolean(node.isRequired),
+      url: node.detailsUrl ?? null,
+    };
+  }
+  const result = node.state === "SUCCESS" ? "pass" : CHECK_FAIL.has(node.state) ? "fail" : "pending";
+  return {
+    name: node.context,
+    workflow: null,
+    result,
+    conclusion: node.state,
+    required: Boolean(node.isRequired),
+    url: node.targetUrl ?? null,
+  };
+}
+
+export function checksJson(rollup, { all = false } = {}) {
+  const items = (rollup?.contexts?.nodes ?? [])
+    .filter(Boolean)
+    .map(checkJson)
+    .sort((a, b) => CHECK_ORDER[a.result] - CHECK_ORDER[b.result] || Number(b.required) - Number(a.required));
+  const counts = { pass: 0, fail: 0, pending: 0, skipped: 0 };
+  for (const c of items) counts[c.result]++;
+  return {
+    state: rollup?.state ?? null,
+    counts,
+    items: all ? items : items.filter((c) => c.result === "fail" || c.result === "pending"),
+  };
+}
+
+function commentJson(c) {
+  return {
+    id: c.id,
+    url: c.url,
+    author: c.author?.login ?? null,
+    bot: isBot(c.author),
+    createdAt: c.createdAt,
+    body: c.body,
+  };
+}
+
+function parseSince(since) {
+  if (!since) return null;
+  const ms = Date.parse(since);
+  if (Number.isNaN(ms)) throw new HttpError(400, `Bad since: ${since} (use an ISO timestamp)`);
+  return ms;
+}
+
+export function prDetailJson({ viewer, pr }, { threads = "open", since, author, checks = "problems" } = {}) {
+  const me = viewer.login;
+  const card = enrich(pr, me);
+  const role = pr.author?.login === me ? "mine" : "reviewing";
+  const sinceMs = parseSince(since);
+  const needle = author?.toLowerCase();
+  const wanted = (login, at) =>
+    (!needle || (login ?? "").toLowerCase().includes(needle)) && (sinceMs == null || Date.parse(at) > sinceMs);
+
+  return {
+    ...core(card, role),
+    state: pr.state,
+    merged: pr.merged,
+    column: role === "mine" ? classifyMine(pr, card.people) : classifyReviewing(card.me),
+    checks: checksJson(pr.checks?.nodes?.[0]?.commit?.statusCheckRollup, { all: checks === "all" }),
+    threads: (pr.threads?.nodes ?? [])
+      .filter((t) => threads === "all" || !t.isResolved)
+      .filter((t) => t.comments.nodes.some((c) => wanted(c.author?.login, c.createdAt)))
+      .map((t) => ({
+        id: t.id,
+        path: t.path,
+        line: t.line,
+        resolved: t.isResolved,
+        outdated: t.isOutdated,
+        comments: t.comments.nodes.map(commentJson),
+      })),
+    comments: (pr.discussion?.nodes ?? []).filter((c) => wanted(c.author?.login, c.createdAt)).map(commentJson),
+    reviews: (pr.reviewBodies?.nodes ?? [])
+      .filter((r) => r.state !== "PENDING" && (r.body?.trim() || r.state !== "COMMENTED"))
+      .filter((r) => wanted(r.author?.login, r.submittedAt))
+      .map((r) => ({ ...commentJson({ ...r, createdAt: r.submittedAt }), state: r.state })),
+  };
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(`${JSON.stringify(body, null, 2)}\n`);
+}
+
+function requirePr(input) {
+  const ref = parsePrRef(input);
+  if (!ref) throw new HttpError(400, `Not a PR reference: ${input} (use a URL or owner/repo#123)`);
+  return ref;
+}
+
+export function createApi({ store, events, boot, currentModel, fetchPr, logError = console.error }) {
+  const routes = [
+    {
+      method: "GET",
+      path: /^\/api\/prs$/,
+      async run() {
+        if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
+        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor });
+      },
+    },
+    {
+      method: "GET",
+      path: /^\/api\/pr\/([\w.-]+)\/([\w.-]+)\/(\d+)$/,
+      async run(url, [, owner, repo, n]) {
+        const raw = await fetchPr({ owner, repo, number: Number(n) });
+        if (!raw) throw new HttpError(404, `No PR ${owner}/${repo}#${n}`);
+        const q = url.searchParams;
+        return prDetailJson(raw, {
+          threads: q.get("threads") ?? "open",
+          since: q.get("since"),
+          author: q.get("author"),
+          checks: q.get("checks") ?? "problems",
+        });
+      },
+    },
+    {
+      method: "GET",
+      path: /^\/api\/events$/,
+      async run(url) {
+        const q = url.searchParams;
+        const sameBoot = !q.get("boot") || q.get("boot") === boot;
+        const since = sameBoot ? Number(q.get("since")) || 0 : 0;
+        const pr = q.get("pr") ? requirePr(q.get("pr")).key : undefined;
+        const kinds = q.get("kind")?.split(",").filter(Boolean);
+        return { boot, cursor: events.cursor, events: events.since(since, { pr, kinds }) };
+      },
+    },
+  ];
+
+  return async function handle(req, res, url) {
+    if (!url.pathname.startsWith("/api/")) return false;
+    const route = routes.find((r) => r.path.test(url.pathname));
+    try {
+      if (!route) throw new HttpError(404, `No route ${url.pathname}`);
+      if (route.method !== req.method) throw new HttpError(405, `Use ${route.method} for ${url.pathname}`);
+      sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req));
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 502;
+      if (status >= 500) logError(err);
+      sendJson(res, status, { error: String(err.message ?? err) });
+    }
+    return true;
+  };
+}
