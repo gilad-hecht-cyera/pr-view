@@ -243,4 +243,36 @@ describe("createApi", () => {
       api.close();
     }
   });
+
+  it("validates wait options and waits on live PR detail", async () => {
+    const raw = () => ({
+      viewer,
+      pr: {
+        ...pr({ author: user(ME), reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }),
+        state: "OPEN",
+        merged: false,
+        checks: { nodes: [] },
+        threads: { nodes: [] },
+        discussion: { nodes: [] },
+        reviewBodies: { nodes: [] },
+      },
+    });
+    const refs = [];
+    const api = await serve(deps({ fetchPr: async (ref) => (refs.push(ref), raw()), nextPoll: () => {} }));
+    try {
+      const bad = async (q) => (await api.get(`/api/wait?${q}`)).status;
+      assert.equal(await bad("until=ci"), 400);
+      assert.equal(await bad("pr=o/r%231&until=soon"), 400);
+      assert.equal(await bad("pr=o/r%231&until=ci&timeout=later"), 400);
+      assert.equal(await bad("pr=o/r%231&until=comment&since=yesterday"), 400);
+      const ok = await api.get("/api/wait?pr=o/r%231&until=ready&timeout=5s");
+      assert.equal(ok.status, 200);
+      assert.equal(ok.body.key, "o/r#1");
+      assert.equal(ok.body.outcome, "met");
+      assert.equal(ok.body.reason, "ready");
+      assert.deepEqual(refs, [{ owner: "o", repo: "r", number: 1 }]);
+    } finally {
+      api.close();
+    }
+  });
 });

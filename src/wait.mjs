@@ -16,7 +16,7 @@ function activityAfter(detail, { since, author, me }) {
 export function evaluate(detail, { until, head, since, author, me }) {
   if (detail.state === "MERGED") return until === "merged" ? { outcome: "met", reason: "merged" } : { outcome: "failed", reason: "merged" };
   if (detail.state === "CLOSED") return { outcome: "failed", reason: "closed" };
-  if (head && !detail.headRefOid.startsWith(head)) return { outcome: "failed", reason: "head_changed" };
+  if (head && !detail.headRefOid.startsWith(head)) return { outcome: null };
 
   if (until === "comment") {
     const found = activityAfter(detail, { since, author, me });
@@ -55,7 +55,7 @@ export function untilNextPoll(nextPoll, ms, setTimer = setTimeout, clearTimer = 
 
 export async function waitFor(
   { fetchDetail, nextPoll, now = () => Date.now(), pause = untilNextPoll },
-  { until, head, author, since, timeoutMs, me, isCancelled = () => false },
+  { until, head, author, since, timeoutMs, isCancelled = () => false },
 ) {
   const start = now();
   const baseline = since ?? new Date(start).toISOString();

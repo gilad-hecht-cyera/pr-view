@@ -1,4 +1,5 @@
 import { prKey } from "./events.mjs";
+import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
 
 export class HttpError extends Error {
@@ -143,6 +144,7 @@ export function prDetailJson({ viewer, pr }, { threads = "open", since, author, 
 
   return {
     ...core(card, role),
+    viewer: me,
     state: pr.state,
     merged: pr.merged,
     column: role === "mine" ? classifyMine(pr, card.people) : classifyReviewing(card.me),
@@ -166,6 +168,27 @@ export function prDetailJson({ viewer, pr }, { threads = "open", since, author, 
   };
 }
 
+export const DEFAULT_WAIT_MS = 10 * 60_000;
+export const MAX_WAIT_MS = 60 * 60_000;
+
+function waitOptions(q) {
+  const ref = requirePr(q.get("pr"));
+  const until = q.get("until");
+  if (!UNTIL.includes(until)) throw new HttpError(400, `Bad until: ${until} (one of ${UNTIL.join(", ")})`);
+  const timeoutMs = q.has("timeout") ? parseDuration(q.get("timeout")) : DEFAULT_WAIT_MS;
+  if (timeoutMs == null) throw new HttpError(400, `Bad timeout: ${q.get("timeout")} (e.g. 90s, 20m, 1h)`);
+  const since = q.get("since") ?? undefined;
+  parseSince(since);
+  return {
+    ref,
+    until,
+    since,
+    timeoutMs: Math.min(timeoutMs, MAX_WAIT_MS),
+    author: q.get("author") ?? undefined,
+    head: q.get("head") ?? undefined,
+  };
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(`${JSON.stringify(body, null, 2)}\n`);
@@ -177,7 +200,7 @@ function requirePr(input) {
   return ref;
 }
 
-export function createApi({ store, events, boot, currentModel, fetchPr, logError = console.error }) {
+export function createApi({ store, events, boot, currentModel, fetchPr, nextPoll, now, pause, logError = console.error }) {
   const routes = [
     {
       method: "GET",
@@ -214,6 +237,21 @@ export function createApi({ store, events, boot, currentModel, fetchPr, logError
         return { boot, cursor: events.cursor, events: events.since(since, { pr, kinds }) };
       },
     },
+    {
+      method: "GET",
+      path: /^\/api\/wait$/,
+      async run(url, _match, _req, res) {
+        const { ref, ...opts } = waitOptions(url.searchParams);
+        let closed = false;
+        res.on("close", () => (closed = true));
+        const fetchDetail = async ({ since }) => {
+          const raw = await fetchPr({ owner: ref.owner, repo: ref.repo, number: ref.number });
+          return raw && prDetailJson(raw, { since, threads: opts.until === "comment" ? "all" : "open" });
+        };
+        const deps = { fetchDetail, nextPoll, ...(now ? { now } : {}), ...(pause ? { pause } : {}) };
+        return { key: ref.key, ...(await waitFor(deps, { ...opts, isCancelled: () => closed })) };
+      },
+    },
   ];
 
   return async function handle(req, res, url) {
@@ -222,7 +260,7 @@ export function createApi({ store, events, boot, currentModel, fetchPr, logError
     try {
       if (!route) throw new HttpError(404, `No route ${url.pathname}`);
       if (route.method !== req.method) throw new HttpError(405, `Use ${route.method} for ${url.pathname}`);
-      sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req));
+      sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req, res));
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 502;
       if (status >= 500) logError(err);

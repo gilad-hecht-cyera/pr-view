@@ -84,6 +84,7 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/prs`                 | Every PR on the board with role, column, CI, ready   |
 | `GET /api/pr/:owner/:repo/:n`  | One PR fetched live: checks, threads, comments       |
 | `GET /api/events`              | Changes seen between polls, oldest first             |
+| `GET /api/wait`                | Blocks until a PR condition is met or can't be       |
 
 `/api/pr` options:
 
@@ -95,6 +96,30 @@ JSON routes for scripts and agents, on the same port:
 It works for any PR you can read, not only the ones on the board.
 
 `/api/events` options: `since=<cursor>`, `boot=<id>`, `pr=<url or owner/repo#n>`, `kind=ready,ci_failed`. Each response has `cursor` and `boot`: pass them back to get only newer events. When the server restarts it gets a new `boot` and the cursor starts over.
+
+`/api/wait` options:
+
+- `pr`: the PR to watch.
+- `until`: `ready`, `approved`, `ci`, `comment` or `merged`.
+- `timeout`: defaults to `10m`, at most `1h`.
+- `author`, `since`: narrow `comment` waits.
+- `head`: keep waiting until GitHub reports this commit.
+
+It re-fetches the PR after every poll and returns `outcome` `met`, `failed` (with a `reason` such as `ci_failed`, `changes_requested`, `conflicts` or `closed`), `timeout` or `error`.
+
+## CLI for agents
+
+The same binary talks to a running server and prints JSON:
+
+```sh
+pr-view wait <pr> --until ready|approved|ci|comment|merged [--timeout 30m] [--author baz] [--since <iso>] [--head <sha>]
+pr-view status <pr> [--checks all]
+pr-view comments <pr> [--since <iso>] [--author baz] [--all]
+pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
+pr-view prs [--role mine|reviewing|team]
+```
+
+`wait` exits with 0 when the condition is met, 1 when it no longer can be, 2 on timeout and 3 on errors. Long waits are split into several requests of up to 4 minutes, because Node's `fetch` gives up when response headers take more than 5 minutes. Set `$PR_VIEW_URL` or `-p` to reach a server on another port.
 
 ## Tests
 
