@@ -4,7 +4,7 @@ A live board of the GitHub PRs you author and the ones you review.
 
 ## How it works
 
-A small Node server (no dependencies) polls GitHub's GraphQL API in the background, every 60 seconds by default. Page loads render from the cached data, so they are instant. Open tabs subscribe to `/events` (server-sent events) and swap in new content when the data changes, without a full reload.
+A small Node server (no dependencies) polls GitHub's GraphQL API in the background, every 60 seconds by default. Each poll is one cheap search for the basics of each PR: when it was last updated, its head commit, CI, merge state and review decision. Full details (reviews, threads, labels) are fetched only for PRs that are new or whose last update or head commit changed. Everything is refetched every 10 minutes and when you press refresh, because a few changes, such as a resolved thread, don't count as an update on GitHub. This keeps it to a few hundred of GitHub's 5000 GraphQL points an hour. Page loads render from the cached data, so they are instant. Open tabs subscribe to `/events` (server-sent events) and swap in new content when the data changes, without a full reload.
 
 ## Usage
 
@@ -71,6 +71,7 @@ By default you are notified when one of your PRs becomes ready to merge, fails C
 | `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
 | `extraQualifiers`| Appended to every search, e.g. `org:acme`                      |
 | `pollSeconds`    | How often the server polls GitHub                              |
+| `fullRefreshMinutes` | How often all PR details are refetched (default 10)        |
 | `notify`         | `{ mine?: kinds[], reviewing?: kinds[], team?: kinds[] }`      |
 
 Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`, `review`, `comment`, `review_requested`, `removed`.

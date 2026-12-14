@@ -15,13 +15,13 @@ export function createStore({ fetchData, intervalMs = 60_000, onChange = () => {
     };
   }
 
-  async function refresh() {
+  async function refresh(opts) {
     if (inflight) return inflight;
     state.refreshing = true;
     onChange(snapshot());
     inflight = (async () => {
       try {
-        const data = await fetchData();
+        const data = await fetchData(opts);
         const version = createHash("sha1").update(JSON.stringify(data)).digest("hex").slice(0, 12);
         state.data = data;
         state.version = version;

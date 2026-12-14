@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { createApi } from "../src/api.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { fetchDashboardData, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
+import { createDashboardFetcher, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
 import { createStore } from "../src/store.mjs";
@@ -110,9 +110,21 @@ async function serve() {
     for (const res of clients) res.write(msg);
   };
 
+  const fetchDashboard = createDashboardFetcher({
+    token,
+    extraQualifiers: config.extraQualifiers,
+    fullEveryMs: (config.fullRefreshMinutes ?? 10) * 60_000,
+  });
+
   const store = createStore({
     intervalMs: (config.pollSeconds ?? 60) * 1000,
-    fetchData: () => fetchDashboardData({ token, extraQualifiers: config.extraQualifiers }),
+    fetchData: async (opts) => {
+      const data = await fetchDashboard(opts);
+      const { rateLimit, fetched, full } = fetchDashboard.stats;
+      if (full || fetched) console.log(`fetched details for ${fetched} PRs${full ? " (full)" : ""}, ${rateLimit?.remaining ?? "?"} points left`);
+      if (rateLimit && rateLimit.remaining < 500) console.warn(`GitHub rate limit low: ${rateLimit.remaining} left until ${rateLimit.resetAt}`);
+      return data;
+    },
     onChange: (snap) => {
       if (snap.error) console.error(`refresh failed: ${snap.error}`);
       track(snap);
@@ -170,7 +182,7 @@ async function serve() {
         return;
       }
       if (req.method === "POST" && url.pathname === "/refresh") {
-        store.refresh();
+        store.refresh({ full: true });
         res.writeHead(202).end();
         return;
       }

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 const PR_FIELDS = `
 fragment pr on PullRequest {
-  number title url isDraft createdAt updatedAt additions deletions
+  id number title url isDraft createdAt updatedAt additions deletions
   reviewDecision mergeable mergeStateStatus headRefName baseRefName headRefOid
   repository { nameWithOwner name }
   author { __typename login avatarUrl(size: 64) }
@@ -41,17 +41,30 @@ export const SEARCHES = {
   team: "is:pr is:open archived:false review-requested:@me -user-review-requested:@me -reviewed-by:@me -author:@me",
 };
 
-export function buildQuery(searches) {
+const LITE_FIELDS = `
+fragment lite on PullRequest {
+  id number updatedAt isDraft reviewDecision mergeable mergeStateStatus headRefOid
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}`;
+
+export function buildLiteQuery(searches) {
   const parts = Object.keys(searches).map(
-    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ...pr } }`,
+    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ...lite } }`,
   );
   const vars = Object.keys(searches).map((key) => `$${key}: String!`).join(", ");
   return `query(${vars}) {
+  rateLimit { cost remaining resetAt }
   viewer { login avatarUrl(size: 96) }
   ${parts.join("\n  ")}
 }
-${PR_FIELDS}`;
+${LITE_FIELDS}`;
 }
+
+export const DETAILS_QUERY = `query($ids: [ID!]!) {
+  rateLimit { cost remaining resetAt }
+  nodes(ids: $ids) { ... on PullRequest { ...pr } }
+}
+${PR_FIELDS}`;
 
 export function resolveToken() {
   if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
@@ -79,18 +92,54 @@ async function graphql(token, query, variables) {
   return body.data;
 }
 
-export async function fetchDashboardData({ token, searches = SEARCHES, extraQualifiers = "" }) {
-  const entries = await Promise.all(
-    Object.entries(searches).map(async ([key, q]) => {
-      const data = await graphql(token, buildQuery({ [key]: q }), { [key]: `${q} ${extraQualifiers}`.trim() });
-      return [key, data];
-    }),
-  );
-  const viewer = entries[0][1].viewer;
-  const results = Object.fromEntries(
-    entries.map(([key, data]) => [key, data[key].nodes.filter((n) => n && n.number)]),
-  );
-  return { viewer, results };
+function chunks(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+export function createDashboardFetcher({
+  token,
+  searches = SEARCHES,
+  extraQualifiers = "",
+  fullEveryMs = 10 * 60_000,
+  batchSize = 25,
+  now = Date.now,
+  request = (query, variables) => graphql(token, query, variables),
+}) {
+  const details = new Map();
+  let lastFull = -Infinity;
+  const stats = { rateLimit: null, fetched: 0, full: false };
+
+  async function fetchDashboard({ full = false } = {}) {
+    const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
+    const lite = await request(buildLiteQuery(searches), vars);
+    stats.rateLimit = lite.rateLimit ?? null;
+    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter((n) => n?.id && n.number)]));
+    const seen = new Map(Object.values(found).flat().map((n) => [n.id, n]));
+
+    const doFull = full || now() - lastFull >= fullEveryMs;
+    const changed = (n) => {
+      const d = details.get(n.id);
+      return !d || d.updatedAt !== n.updatedAt || d.headRefOid !== n.headRefOid;
+    };
+    const stale = [...seen.values()].filter((n) => doFull || changed(n)).map((n) => n.id);
+    for (const ids of chunks(stale, batchSize)) {
+      const data = await request(DETAILS_QUERY, { ids });
+      if (data.rateLimit) stats.rateLimit = data.rateLimit;
+      for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, pr);
+    }
+    if (doFull) lastFull = now();
+    for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
+    stats.fetched = stale.length;
+    stats.full = doFull;
+
+    const merged = (n) => (details.has(n.id) ? { ...details.get(n.id), ...n } : null);
+    const results = Object.fromEntries(Object.entries(found).map(([k, nodes]) => [k, nodes.map(merged).filter(Boolean)]));
+    return { viewer: lite.viewer, results };
+  }
+
+  return Object.assign(fetchDashboard, { stats });
 }
 
 const ACTOR = "author { __typename login }";

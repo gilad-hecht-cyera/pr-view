@@ -65,6 +65,14 @@ describe("createStore", () => {
     assert.deepEqual(seen, [true, false]);
   });
 
+  it("passes refresh options to the fetch", async () => {
+    const seen = [];
+    const store = createStore({ fetchData: async (opts) => (seen.push(opts), 1), setTimer: noTimer });
+    await store.refresh({ full: true });
+    await store.refresh();
+    assert.deepEqual(seen, [{ full: true }, undefined]);
+  });
+
   it("ready() waits for the first fetch", async () => {
     const d = deferred();
     const store = createStore({ fetchData: () => d.promise, setTimer: noTimer });
