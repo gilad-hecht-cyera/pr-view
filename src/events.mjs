@@ -156,3 +156,30 @@ export function createEventLog({ limit = 1000, now = () => new Date().toISOStrin
     },
   };
 }
+
+export const DEFAULT_NOTIFY = {
+  mine: ["ready", "ci_failed", "changes_requested"],
+  reviewing: ["review_requested"],
+};
+
+export function shouldNotify(event, notify = DEFAULT_NOTIFY) {
+  return Boolean(notify[event.pr.role]?.includes(event.kind));
+}
+
+const REVIEW_VERB = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed" };
+
+export function describe(event) {
+  const by = event.author ? ` by ${event.author}` : "";
+  const title = {
+    ready: "Ready to merge",
+    approved: "Approved",
+    changes_requested: "Changes requested",
+    ci_passed: "CI passed",
+    ci_failed: "CI failed",
+    review: `${event.author} ${REVIEW_VERB[event.state] ?? "reviewed"}`,
+    comment: `${event.count > 1 ? `${event.count} new comments` : "New comment"}${by}`,
+    review_requested: "Review requested",
+    removed: "Closed or merged",
+  }[event.kind];
+  return { title: title ?? event.kind, body: `${event.pr.repo}#${event.pr.number} ${event.pr.title}` };
+}

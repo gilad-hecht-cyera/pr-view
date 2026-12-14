@@ -91,6 +91,7 @@ function card(c, { config, viewer, kind }) {
     c.unresolved ? `<span class="threads" title="Unresolved review threads">● ${c.unresolved} open</span>` : "",
     c.stackedOn ? `<span class="stack" title="Base branch ${esc(pr.baseRefName)}">⤷ on #${c.stackedOn}</span>` : "",
     pr.mergeable === "CONFLICTING" ? `<span class="conflict">conflicts</span>` : "",
+    kind === "mine" && c.ready ? `<span class="ready" title="Approved, CI green, mergeable">ready to merge</span>` : "",
   ]
     .filter(Boolean)
     .join("");
@@ -194,7 +195,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button></p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button></p>
   </div>
   <span class="spacer"></span>
   <div class="stats">${stats}</div>
@@ -240,7 +241,10 @@ const CLIENT_JS = `
 const status = document.getElementById("status");
 const label = status.querySelector("span");
 const button = document.getElementById("refresh");
+const bell = document.getElementById("notify");
 const TEAM_KEY = "pr-view:team-open";
+const MUTE_KEY = "pr-view:muted";
+const SEEN_KEY = "pr-view:seen";
 let fetchedAt = status.dataset.at;
 let live = { refreshing: false, error: null, connected: false };
 
@@ -286,8 +290,66 @@ async function swap() {
   else apply();
 }
 
+function readSeen() {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeSeen(seen) {
+  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+}
+
+const muted = () => localStorage.getItem(MUTE_KEY) === "1";
+
+function paintBell() {
+  if (!("Notification" in window)) return;
+  const p = Notification.permission;
+  const on = p === "granted" && !muted();
+  bell.hidden = false;
+  bell.textContent = on ? "🔔" : "🔕";
+  bell.classList.toggle("on", on);
+  bell.title =
+    p === "denied"
+      ? "Notifications are blocked: allow them for this site in the browser settings"
+      : p === "default"
+        ? "Turn on notifications"
+        : on
+          ? "Notifications on (click to mute)"
+          : "Notifications muted (click to unmute)";
+}
+
+async function toggleBell() {
+  if (Notification.permission === "default") await Notification.requestPermission();
+  else if (Notification.permission === "granted") localStorage.setItem(MUTE_KEY, muted() ? "0" : "1");
+  paintBell();
+}
+
+function onHello(hello) {
+  const seen = readSeen();
+  if (!seen) writeSeen({ boot: hello.boot, id: hello.cursor });
+  else if (seen.boot !== hello.boot) writeSeen({ boot: hello.boot, id: 0 });
+}
+
+function onNotify(n) {
+  const seen = readSeen();
+  if (seen && seen.boot === n.boot && n.id <= seen.id) return;
+  writeSeen({ boot: n.boot, id: n.id });
+  if (!("Notification" in window) || Notification.permission !== "granted" || muted()) return;
+  const note = new Notification(n.title, { body: n.body, tag: "pr-view:" + n.boot + ":" + n.id });
+  note.onclick = () => {
+    window.open(n.pr.url, "pr:" + n.pr.key);
+    note.close();
+  };
+}
+
 function connect() {
-  const es = new EventSource("/events");
+  const seen = readSeen();
+  const es = new EventSource("/events" + (seen ? "?boot=" + seen.boot + "&since=" + seen.id : ""));
+  es.addEventListener("hello", (e) => onHello(JSON.parse(e.data)));
+  es.addEventListener("notify", (e) => onNotify(JSON.parse(e.data)));
   es.addEventListener("state", (e) => {
     const s = JSON.parse(e.data);
     live = { refreshing: s.refreshing, error: s.error, connected: true };
@@ -342,11 +404,13 @@ document.addEventListener("click", async (e) => {
 });
 
 button.addEventListener("click", refreshNow);
+bell.addEventListener("click", toggleBell);
 document.addEventListener("keydown", (e) => {
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
 });
 setInterval(paint, 5000);
 restoreTeam();
+paintBell();
 connect();
 paint();
 `;
@@ -441,6 +505,9 @@ a { color: inherit; text-decoration: none; }
 }
 .refresh:hover { color: var(--text); border-color: var(--muted); transform: rotate(90deg); }
 .refresh:disabled { opacity: .5; animation: spin 1s linear infinite; }
+.bell { margin-left: 4px; font-size: 11px; filter: grayscale(1); opacity: .6; }
+.bell.on { filter: none; opacity: 1; }
+.bell:hover { transform: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
 .stats { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -594,6 +661,7 @@ main { padding: 8px 32px 40px; display: grid; gap: 28px; }
 .threads { color: var(--warn); font-weight: 600; }
 .stack { font-family: var(--mono); color: var(--info); }
 .conflict { color: var(--bad); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.ready { color: var(--ok); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .label {
   font-size: 10px; padding: 0 6px; border-radius: 999px; color: var(--text);
   border: 1px solid color-mix(in srgb, var(--lc) 60%, transparent);

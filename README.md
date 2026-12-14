@@ -47,6 +47,15 @@ On each card:
 - A coloured dot shows CI state. Stacked PRs show `⤷ on #N`.
 - Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
+- My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
+
+## Notifications
+
+Click 🔕 in the header to allow browser notifications, and click 🔔 again to mute them. The server compares each poll with the previous one and pushes matching events to open tabs, which show them even when in the background. Clicking a notification opens the PR.
+
+A tab that was closed catches up on the events it missed when it reopens, as long as the server did not restart in between (events live in memory). With several tabs open, each event is shown once.
+
+By default you are notified when one of your PRs becomes ready to merge, fails CI or gets changes requested, and when your review is requested. Change this with `notify` in the config.
 
 ## Config
 
@@ -60,6 +69,9 @@ On each card:
 | `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
 | `extraQualifiers`| Appended to every search, e.g. `org:acme`                      |
 | `pollSeconds`    | How often the server polls GitHub                              |
+| `notify`         | `{ mine?: kinds[], reviewing?: kinds[], team?: kinds[] }`      |
+
+Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`, `review`, `comment`, `review_requested`, `removed`.
 
 `branch`, `label` and `base` are substring matches against the head branch, an exact label name, and the base branch.
 

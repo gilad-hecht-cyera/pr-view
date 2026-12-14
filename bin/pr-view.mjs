@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createEventLog, createTracker } from "../src/events.mjs";
+import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { fetchDashboardData, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
@@ -43,6 +44,11 @@ async function serve() {
   const clients = new Set();
   const tracker = createTracker();
   const events = createEventLog();
+  const boot = randomUUID().slice(0, 8);
+  const notify = config.notify ?? DEFAULT_NOTIFY;
+  const notifications = (after) =>
+    events.since(after).filter((e) => shouldNotify(e, notify)).map((e) => ({ boot, ...e, ...describe(e) }));
+  const sendNotification = (res, n) => res.write(`event: notify\ndata: ${JSON.stringify(n)}\n\n`);
   let model = null;
   let modelVersion = null;
   let trackedVersion = null;
@@ -58,8 +64,12 @@ async function serve() {
   const track = (snap) => {
     if (snap.refreshing || snap.error || !snap.version || snap.version === trackedVersion) return;
     trackedVersion = snap.version;
+    const before = events.cursor;
     for (const e of events.push(tracker.update(currentModel()))) {
       console.log(`event ${e.id} ${e.kind} ${e.pr.key}${e.author ? ` by ${e.author}` : ""}`);
+    }
+    for (const n of notifications(before)) {
+      for (const res of clients) sendNotification(res, n);
     }
   };
 
@@ -102,6 +112,11 @@ async function serve() {
           connection: "keep-alive",
         });
         res.write(`retry: 3000\nevent: state\ndata: ${JSON.stringify(store.snapshot())}\n\n`);
+        res.write(`event: hello\ndata: ${JSON.stringify({ boot, cursor: events.cursor })}\n\n`);
+        if (url.searchParams.has("since")) {
+          const since = url.searchParams.get("boot") === boot ? Number(url.searchParams.get("since")) || 0 : 0;
+          for (const n of notifications(since)) sendNotification(res, n);
+        }
         clients.add(res);
         req.on("close", () => clients.delete(res));
         return;

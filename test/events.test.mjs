@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createEventLog, createTracker } from "../src/events.mjs";
+import { createEventLog, createTracker, DEFAULT_NOTIFY, describe as describeEvent, shouldNotify } from "../src/events.mjs";
 import { buildModel, isReady } from "../src/model.mjs";
 import { bot, comment, ME, pr, review, rollup, thread, user, viewer } from "./fixtures.mjs";
 
@@ -150,5 +150,34 @@ describe("createEventLog", () => {
     log.push([ev("a"), ev("b"), ev("c")]);
     assert.deepEqual(log.since(0).map((e) => e.id), [2, 3]);
     assert.equal(log.cursor, 3);
+  });
+});
+
+describe("notifications", () => {
+  const ref = { key: "o/r#7", number: 7, repo: "o/r", title: "[ABC-1] Fix it", role: "mine" };
+  const ev = (kind, role = "mine", extra = {}) => ({ kind, pr: { ...ref, role }, ...extra });
+
+  it("notifies by default on my PRs being ready, failing or blocked, and on review requests", () => {
+    const on = (e) => shouldNotify(e, DEFAULT_NOTIFY);
+    assert.equal(on(ev("ready")), true);
+    assert.equal(on(ev("ci_failed")), true);
+    assert.equal(on(ev("changes_requested")), true);
+    assert.equal(on(ev("review_requested", "reviewing")), true);
+    assert.equal(on(ev("comment")), false);
+    assert.equal(on(ev("ready", "reviewing")), false);
+    assert.equal(on(ev("ci_failed", "team")), false);
+  });
+
+  it("follows a custom notify config", () => {
+    assert.equal(shouldNotify(ev("comment"), { mine: ["comment"] }), true);
+    assert.equal(shouldNotify(ev("ready"), { mine: ["comment"] }), false);
+    assert.equal(shouldNotify(ev("ready"), {}), false);
+  });
+
+  it("describes events for a notification", () => {
+    assert.deepEqual(describeEvent(ev("ready")), { title: "Ready to merge", body: "o/r#7 [ABC-1] Fix it" });
+    assert.equal(describeEvent(ev("comment", "mine", { author: "baz", count: 3 })).title, "3 new comments by baz");
+    assert.equal(describeEvent(ev("comment", "mine", { author: "baz", count: 1 })).title, "New comment by baz");
+    assert.equal(describeEvent(ev("review", "mine", { author: "bob", state: "CHANGES_REQUESTED" })).title, "bob requested changes");
   });
 });

@@ -257,6 +257,15 @@ describe("render", () => {
     assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   });
 
+  it("badges my ready PRs and adds the notification bell", () => {
+    const viewer = { login: ME, avatarUrl: "https://a/me" };
+    const ready = pr({ author: user(ME), reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" });
+    const blocked = pr({ author: user(ME), reviewDecision: "APPROVED", mergeStateStatus: "BLOCKED" });
+    const html = render(buildModel({ viewer, results: { mine: [ready, blocked] } }, {}), {});
+    assert.equal(html.match(/class="ready"/g).length, 1);
+    assert.match(html, /id="notify"/);
+  });
+
   it("badges the favicon with the review count, capped at 9+", () => {
     assert.doesNotMatch(favicon(0), /<text/);
     assert.match(favicon(3), />3<\/text>/);
