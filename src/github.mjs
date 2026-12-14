@@ -3,18 +3,19 @@ import { execFileSync } from "node:child_process";
 const PR_FIELDS = `
 fragment pr on PullRequest {
   number title url isDraft createdAt updatedAt additions deletions
-  reviewDecision mergeable headRefName baseRefName headRefOid
+  reviewDecision mergeable mergeStateStatus headRefName baseRefName headRefOid
   repository { nameWithOwner name }
   author { __typename login avatarUrl(size: 64) }
   labels(first: 10) { nodes { name color } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   reviews(last: 60) {
     nodes {
-      state submittedAt
+      id url state submittedAt
       commit { oid }
       author { __typename login avatarUrl(size: 64) }
     }
   }
+  comments(last: 10) { nodes { id url createdAt author { __typename login } } }
   reviewRequests(first: 30) {
     nodes {
       requestedReviewer {
@@ -25,7 +26,12 @@ fragment pr on PullRequest {
       }
     }
   }
-  reviewThreads(first: 60) { nodes { isResolved comments(last: 1) { nodes { author { login } } } } }
+  reviewThreads(first: 60) {
+    nodes {
+      id isResolved path
+      comments(last: 1) { totalCount nodes { id url createdAt author { __typename login } } }
+    }
+  }
 }`;
 
 export const SEARCHES = {

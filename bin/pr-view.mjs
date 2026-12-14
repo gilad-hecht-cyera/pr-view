@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { createEventLog, createTracker } from "../src/events.mjs";
 import { fetchDashboardData, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
@@ -40,6 +41,27 @@ async function serve() {
   const token = resolveToken();
   const config = await loadConfig(values.config);
   const clients = new Set();
+  const tracker = createTracker();
+  const events = createEventLog();
+  let model = null;
+  let modelVersion = null;
+  let trackedVersion = null;
+
+  const currentModel = () => {
+    if (store.state.data && modelVersion !== store.state.version) {
+      model = buildModel(store.state.data, config);
+      modelVersion = store.state.version;
+    }
+    return model;
+  };
+
+  const track = (snap) => {
+    if (snap.refreshing || snap.error || !snap.version || snap.version === trackedVersion) return;
+    trackedVersion = snap.version;
+    for (const e of events.push(tracker.update(currentModel()))) {
+      console.log(`event ${e.id} ${e.kind} ${e.pr.key}${e.author ? ` by ${e.author}` : ""}`);
+    }
+  };
 
   const broadcast = (snap) => {
     const msg = `event: state\ndata: ${JSON.stringify(snap)}\n\n`;
@@ -51,6 +73,7 @@ async function serve() {
     fetchData: () => fetchDashboardData({ token, extraQualifiers: config.extraQualifiers }),
     onChange: (snap) => {
       if (snap.error) console.error(`refresh failed: ${snap.error}`);
+      track(snap);
       broadcast(snap);
     },
   });
@@ -64,9 +87,8 @@ async function serve() {
     const url = new URL(req.url, "http://localhost");
     try {
       if (req.method === "GET" && url.pathname === "/") {
-        const data = await store.ready();
-        if (!data) throw new Error(store.state.error ?? "no data yet");
-        const html = render(buildModel(data, config), config, {
+        if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
+        const html = render(currentModel(), config, {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });

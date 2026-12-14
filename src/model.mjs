@@ -24,7 +24,7 @@ function jiraFromBranch(branch) {
   return m ? `${m[1].toUpperCase()}-${m[2]}` : null;
 }
 
-function isBot(actor) {
+export function isBot(actor) {
   return actor?.__typename === "Bot" || /\[bot\]$/.test(actor?.login ?? "");
 }
 
@@ -109,15 +109,25 @@ export function threadsAwaitingAuthor(pr) {
   ).length;
 }
 
+export function changesRequested(pr, people = reviewers(pr).people) {
+  return pr.reviewDecision === "CHANGES_REQUESTED" || people.some((p) => !p.bot && p.state === "CHANGES_REQUESTED");
+}
+
+export function isApproved(pr, people = reviewers(pr).people) {
+  if (changesRequested(pr, people)) return false;
+  return pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && people.some((p) => !p.bot && p.state === "APPROVED"));
+}
+
+const MERGEABLE_STATES = new Set(["CLEAN", "HAS_HOOKS"]);
+
+export function isReady(pr, people = reviewers(pr).people) {
+  return !pr.isDraft && isApproved(pr, people) && ciState(pr) === "pass" && MERGEABLE_STATES.has(pr.mergeStateStatus);
+}
+
 export function classifyMine(pr, people = reviewers(pr).people) {
   if (pr.isDraft) return "draft";
-  const humans = people.filter((p) => !p.bot);
-  if (pr.reviewDecision === "CHANGES_REQUESTED" || humans.some((p) => p.state === "CHANGES_REQUESTED")) {
-    return "attention";
-  }
-  const approved =
-    pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && humans.some((p) => p.state === "APPROVED"));
-  if (approved) return "approved";
+  if (changesRequested(pr, people)) return "attention";
+  if (isApproved(pr, people)) return "approved";
   if (threadsAwaitingAuthor(pr) > 0) return "attention";
   return "review";
 }
@@ -168,6 +178,7 @@ export function enrich(pr, me) {
     people,
     teams,
     ci: ciState(pr),
+    ready: isReady(pr, people),
     unresolved: unresolvedThreads(pr),
     me: myReview(pr, me),
   };
