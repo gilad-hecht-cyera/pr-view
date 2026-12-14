@@ -12,43 +12,7 @@ import {
   reviewers,
 } from "../src/model.mjs";
 import { favicon, render } from "../src/render.mjs";
-
-const ME = "me";
-const user = (login) => ({ __typename: "User", login, avatarUrl: `https://a/${login}` });
-const bot = (login) => ({ __typename: "Bot", login, avatarUrl: `https://a/${login}` });
-const review = (author, state, oid = "head", at = "2026-12-01T00:00:00Z") => ({
-  state,
-  submittedAt: at,
-  commit: { oid },
-  author,
-});
-
-let seq = 1;
-function pr(overrides = {}) {
-  const n = seq++;
-  return {
-    number: n,
-    title: `[ABC-${n}] Thing ${n}`,
-    url: `https://github.com/o/r/pull/${n}`,
-    isDraft: false,
-    updatedAt: `2026-12-0${(n % 9) + 1}T00:00:00Z`,
-    additions: 1,
-    deletions: 2,
-    reviewDecision: "REVIEW_REQUIRED",
-    mergeable: "MERGEABLE",
-    headRefName: `me/ABC-${n}/x`,
-    baseRefName: "main",
-    headRefOid: "head",
-    repository: { nameWithOwner: "o/r", name: "r" },
-    author: user("alice"),
-    labels: { nodes: [] },
-    commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
-    reviews: { nodes: [] },
-    reviewRequests: { nodes: [] },
-    reviewThreads: { nodes: [] },
-    ...overrides,
-  };
-}
+import { bot, ME, pr, review, user } from "./fixtures.mjs";
 
 describe("parseTitle", () => {
   it("splits leading bracket tags and picks the Jira key", () => {
