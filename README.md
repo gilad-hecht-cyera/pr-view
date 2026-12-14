@@ -38,6 +38,8 @@ Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the â†
 | Re-review | Your last review is not on the head commit, or re-requested   |
 | Reviewed  | Your last review is on the head commit                        |
 
+To add a PR that nobody asked you to review, paste its URL or `owner/repo#123` into the box in the header. This requests your own review on GitHub, so the PR shows up in **To review** within a minute. The author will see the request.
+
 **Team queue** (collapsed) lists PRs requested from one of your teams but not from you.
 
 On each card:
@@ -85,6 +87,7 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/pr/:owner/:repo/:n`  | One PR fetched live: checks, threads, comments       |
 | `GET /api/events`              | Changes seen between polls, oldest first             |
 | `GET /api/wait`                | Blocks until a PR condition is met or can't be       |
+| `POST /api/review-request`     | `{ "pr": "<url or owner/repo#n>" }` requests my review |
 
 `/api/pr` options:
 
@@ -94,6 +97,8 @@ JSON routes for scripts and agents, on the same port:
 - `checks=problems|all`: failing and pending checks (default) or every check. Counts are always included.
 
 It works for any PR you can read, not only the ones on the board.
+
+`POST` routes only accept `application/json` bodies. Browsers have to ask the server before a page from another site can send that, and the server never agrees, so other sites can't call these routes.
 
 `/api/events` options: `since=<cursor>`, `boot=<id>`, `pr=<url or owner/repo#n>`, `kind=ready,ci_failed`. Each response has `cursor` and `boot`: pass them back to get only newer events. When the server restarts it gets a new `boot` and the cursor starts over.
 
@@ -117,6 +122,7 @@ pr-view status <pr> [--checks all]
 pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
+pr-view add <pr>
 ```
 
 `wait` exits with 0 when the condition is met, 1 when it no longer can be, 2 on timeout and 3 on errors. Long waits are split into several requests of up to 4 minutes, because Node's `fetch` gives up when response headers take more than 5 minutes. Set `$PR_VIEW_URL` or `-p` to reach a server on another port.

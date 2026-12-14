@@ -198,6 +198,10 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
     <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button></p>
   </div>
   <span class="spacer"></span>
+  <form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
+    <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>
+    <button type="submit">Add</button>
+  </form>
   <div class="stats">${stats}</div>
 </header>
 
@@ -373,11 +377,40 @@ const toast = Object.assign(document.createElement("div"), { className: "toast" 
 document.body.append(toast);
 let toastTimer;
 
-function showToast(text) {
-  toast.replaceChildren("Copied ", Object.assign(document.createElement("b"), { textContent: text }));
+function showToast(text, { prefix = "Copied ", error = false, ms = 1400 } = {}) {
+  toast.replaceChildren(prefix, Object.assign(document.createElement("b"), { textContent: text }));
+  toast.classList.toggle("error", error);
   toast.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), 1400);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), ms);
+}
+
+const addForm = document.getElementById("add-pr");
+
+async function addPr(e) {
+  e.preventDefault();
+  const input = addForm.elements.pr;
+  const pr = input.value.trim();
+  if (!pr) return;
+  addForm.classList.add("busy");
+  input.disabled = true;
+  try {
+    const res = await fetch("/api/review-request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pr }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
+    input.value = "";
+    showToast(body.key, { prefix: "Requested your review on ", ms: 3000 });
+  } catch (err) {
+    showToast(err.message, { prefix: "Could not add: ", error: true, ms: 5000 });
+  } finally {
+    addForm.classList.remove("busy");
+    input.disabled = false;
+    input.focus();
+  }
 }
 
 async function copy(text) {
@@ -405,6 +438,7 @@ document.addEventListener("click", async (e) => {
 
 button.addEventListener("click", refreshNow);
 bell.addEventListener("click", toggleBell);
+addForm.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
 });
@@ -481,6 +515,20 @@ a { color: inherit; text-decoration: none; }
 }
 .toast b { font-family: var(--mono); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.error { background: var(--bad); }
+.add-pr { display: flex; align-items: center; gap: 6px; }
+.add-pr input {
+  width: 270px; padding: 6px 12px; border-radius: 999px; font: 12px var(--mono); color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); outline: none;
+}
+.add-pr input:focus { border-color: var(--violet); }
+.add-pr input::placeholder { color: var(--faint); font-family: var(--sans); }
+.add-pr button {
+  padding: 6px 12px; border-radius: 999px; font: 600 12px var(--sans); cursor: pointer;
+  color: var(--violet); background: none; border: 1px solid var(--violet);
+}
+.add-pr button:hover { background: color-mix(in srgb, var(--violet) 16%, transparent); }
+.add-pr.busy button { opacity: .5; pointer-events: none; }
 
 .masthead {
   display: flex; align-items: center; gap: 16px; padding: 22px 32px;

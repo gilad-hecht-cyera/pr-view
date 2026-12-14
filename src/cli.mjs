@@ -5,7 +5,7 @@ export const EXIT = { ok: 0, failed: 1, timeout: 2, error: 3 };
 const OUTCOME_EXIT = { met: EXIT.ok, failed: EXIT.failed, timeout: EXIT.timeout };
 export const WAIT_CHUNK_MS = 4 * 60_000;
 
-export const COMMANDS = ["wait", "status", "comments", "events", "prs"];
+export const COMMANDS = ["wait", "status", "comments", "events", "prs", "add"];
 
 export class CliError extends Error {}
 
@@ -22,10 +22,10 @@ function query(params) {
   return s ? `?${s}` : "";
 }
 
-async function getJson(fetchImpl, base, path) {
+async function getJson(fetchImpl, base, path, init) {
   let res;
   try {
-    res = await fetchImpl(base + path);
+    res = await fetchImpl(base + path, init);
   } catch (err) {
     throw new CliError(`pr-view server not reachable at ${base} (${err.cause?.code ?? err.message}). Start it with \`pr-view serve\`.`);
   }
@@ -86,6 +86,11 @@ export async function runCommand(command, args, opts, { fetch: fetchImpl = fetch
     if (command === "events") {
       const pr = args[0] ? prRef(args[0]).key : undefined;
       print(await getJson(fetchImpl, base, `/api/events${query({ since: opts.since, boot: opts.boot, pr, kind: opts.kind })}`));
+      return EXIT.ok;
+    }
+    if (command === "add") {
+      const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pr: prRef(args[0]).key }) };
+      print(await getJson(fetchImpl, base, "/api/review-request", init));
       return EXIT.ok;
     }
     if (command === "wait") {

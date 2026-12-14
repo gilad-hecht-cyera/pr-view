@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { createApi } from "../src/api.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { fetchDashboardData, fetchPr, resolveToken } from "../src/github.mjs";
+import { fetchDashboardData, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { render } from "../src/render.mjs";
 import { createStore } from "../src/store.mjs";
@@ -41,6 +41,7 @@ pr-view status <pr> [--checks all]
 pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
+pr-view add <pr>                     request your own review so the PR shows up on the board
 
 serve: serves the board at http://localhost:<port>. GitHub is polled in the background,
 so page loads are instant and open tabs update live.
@@ -127,6 +128,11 @@ async function serve() {
     boot,
     currentModel,
     fetchPr: (ref) => fetchPr({ token, ...ref }),
+    requestReview: (ref) => requestReview({ token, ...ref }),
+    refreshSoon: () => {
+      store.refresh();
+      for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();
+    },
     nextPoll,
   });
 

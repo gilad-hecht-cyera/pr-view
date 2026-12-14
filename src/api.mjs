@@ -189,6 +189,26 @@ function waitOptions(q) {
   };
 }
 
+const MAX_BODY = 16 * 1024;
+
+async function readJson(req) {
+  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
+    throw new HttpError(415, "Send the body as application/json");
+  }
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new HttpError(413, "Body too large");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new HttpError(400, "Body is not valid JSON");
+  }
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(`${JSON.stringify(body, null, 2)}\n`);
@@ -200,7 +220,19 @@ function requirePr(input) {
   return ref;
 }
 
-export function createApi({ store, events, boot, currentModel, fetchPr, nextPoll, now, pause, logError = console.error }) {
+export function createApi({
+  store,
+  events,
+  boot,
+  currentModel,
+  fetchPr,
+  requestReview,
+  refreshSoon = () => {},
+  nextPoll,
+  now,
+  pause,
+  logError = console.error,
+}) {
   const routes = [
     {
       method: "GET",
@@ -252,6 +284,18 @@ export function createApi({ store, events, boot, currentModel, fetchPr, nextPoll
         return { key: ref.key, ...(await waitFor(deps, { ...opts, isCancelled: () => closed })) };
       },
     },
+    {
+      method: "POST",
+      path: /^\/api\/review-request$/,
+      async run(_url, _match, req) {
+        const ref = requirePr((await readJson(req)).pr);
+        if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
+        const login = store.state.data.viewer.login;
+        const pr = await requestReview({ owner: ref.owner, repo: ref.repo, number: ref.number, login });
+        refreshSoon();
+        return { key: ref.key, url: pr.url, title: pr.title, reviewer: login };
+      },
+    },
   ];
 
   return async function handle(req, res, url) {
@@ -262,7 +306,7 @@ export function createApi({ store, events, boot, currentModel, fetchPr, nextPoll
       if (route.method !== req.method) throw new HttpError(405, `Use ${route.method} for ${url.pathname}`);
       sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req, res));
     } catch (err) {
-      const status = err instanceof HttpError ? err.status : 502;
+      const status = err instanceof HttpError || (err.status >= 400 && err.status < 500) ? err.status : 502;
       if (status >= 500) logError(err);
       sendJson(res, status, { error: String(err.message ?? err) });
     }

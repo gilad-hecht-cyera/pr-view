@@ -275,4 +275,42 @@ describe("createApi", () => {
       api.close();
     }
   });
+
+  it("requests my review from a JSON POST and refreshes the board", async () => {
+    const calls = [];
+    let refreshed = 0;
+    const ready = { ready: async () => true, state: { fetchedAt: "t", error: null, data: { viewer } } };
+    const api = await serve(
+      deps({
+        store: ready,
+        requestReview: async (ref) => {
+          calls.push(ref);
+          if (ref.number === 9) throw Object.assign(new Error("Review cannot be requested from pull request author."), { status: 422 });
+          return { url: "https://github.com/o/r/pull/1", title: "T" };
+        },
+        refreshSoon: () => refreshed++,
+      }),
+    );
+    const post = (body, type = "application/json") =>
+      api.get("/api/review-request", { method: "POST", headers: { "content-type": type }, body });
+    try {
+      const ok = await post(JSON.stringify({ pr: "https://github.com/o/r/pull/1" }));
+      assert.deepEqual(ok, { status: 200, body: { key: "o/r#1", url: "https://github.com/o/r/pull/1", title: "T", reviewer: ME } });
+      assert.deepEqual(calls, [{ owner: "o", repo: "r", number: 1, login: ME }]);
+      assert.equal(refreshed, 1);
+      assert.deepEqual(await post(JSON.stringify({ pr: "o/r#9" })), {
+        status: 422,
+        body: { error: "Review cannot be requested from pull request author." },
+      });
+      assert.equal((await post("pr=o/r%231", "application/x-www-form-urlencoded")).status, 415);
+      assert.equal((await post("{nope")).status, 400);
+      assert.equal((await post(JSON.stringify({ pr: "nope" }))).status, 400);
+      assert.equal((await post("x".repeat(20_000))).status, 413);
+      assert.equal((await api.get("/api/review-request")).status, 405);
+      assert.equal(calls.length, 2);
+      assert.equal(refreshed, 1);
+    } finally {
+      api.close();
+    }
+  });
 });

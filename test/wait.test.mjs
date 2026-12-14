@@ -267,4 +267,19 @@ describe("runCommand", () => {
     await runCommand("events", ["o/r#1"], { since: "4", boot: "b", kind: "ready" }, { fetch: f.impl, out: o.out });
     assert.match(f.calls[1], /\/api\/events\?since=4&boot=b&pr=o%2Fr%231&kind=ready$/);
   });
+
+  it("adds a PR with a JSON POST", async () => {
+    const seen = [];
+    const impl = async (url, init) => {
+      seen.push([url, init]);
+      return { ok: true, status: 200, json: async () => ({ key: "o/r#1" }) };
+    };
+    const o = capture();
+    assert.equal(await runCommand("add", ["https://github.com/o/r/pull/1"], {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.equal(seen[0][0], "http://localhost:7878/api/review-request");
+    assert.equal(seen[0][1].method, "POST");
+    assert.equal(seen[0][1].headers["content-type"], "application/json");
+    assert.deepEqual(JSON.parse(seen[0][1].body), { pr: "o/r#1" });
+    assert.equal(await runCommand("add", [], {}, { fetch: impl, out: o.out }), EXIT.error);
+  });
 });

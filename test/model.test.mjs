@@ -264,6 +264,8 @@ describe("render", () => {
     const html = render(buildModel({ viewer, results: { mine: [ready, blocked] } }, {}), {});
     assert.equal(html.match(/class="ready"/g).length, 1);
     assert.match(html, /id="notify"/);
+    assert.match(html, /<form id="add-pr"[^>]*>\s*<input name="pr"/);
+    assert.ok(html.indexOf('id="add-pr"') < html.indexOf("<main>"), "add form lives outside the swapped <main>");
   });
 
   it("badges the favicon with the review count, capped at 9+", () => {

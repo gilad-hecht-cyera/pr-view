@@ -145,3 +145,33 @@ export async function fetchPr({ token, owner, repo, number }) {
   }
   return { viewer: data.viewer, pr };
 }
+
+export class GitHubError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function requestReview({ token, owner, repo, number, login, fetchImpl = fetch }) {
+  const res = await fetchImpl(`https://api.github.com/repos/${owner}/${repo}/pulls/${number}/requested_reviewers`, {
+    method: "POST",
+    headers: {
+      authorization: `bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "pr-view",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify({ reviewers: [login] }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const details = (body.errors ?? []).map((e) => e.message ?? e).filter(Boolean);
+    throw new GitHubError(res.status, [body.message ?? `GitHub API ${res.status}`, ...details].join(": "));
+  }
+  if (!(body.requested_reviewers ?? []).some((r) => r.login === login)) {
+    throw new GitHubError(422, `GitHub did not add ${login} as a reviewer`);
+  }
+  return { url: body.html_url, title: body.title };
+}
