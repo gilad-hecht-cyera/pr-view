@@ -1,9 +1,9 @@
 {
   "defaultLane": "My PRs",
   "lanes": [
-    { "name": "auto-improve", "branch": "/auto-improve/", "color": "#ffcb6b" }
+    { "name": "Experiments", "branch": "/exp/", "color": "#ffcb6b" }
   ],
-  "hideLabels": ["agent"],
+  "hideLabels": [],
   "jiraBaseUrl": "",
   "extraQualifiers": "",
   "pollSeconds": 60

@@ -61,7 +61,7 @@ By default you are notified when one of your PRs becomes ready to merge, fails C
 
 ## Config
 
-`config.json`:
+Copy `config.example.json` to `config.json` (it is gitignored) or pass another file with `-c`. Without a config the defaults below apply.
 
 | Key              | Meaning                                                        |
 |------------------|----------------------------------------------------------------|
@@ -133,3 +133,7 @@ pr-view add <pr>
 ```sh
 npm test
 ```
+
+## License
+
+[MIT](LICENSE)

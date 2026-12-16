@@ -2,6 +2,7 @@
   "name": "pr-view",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Live board of the GitHub PRs you author and review",
   "bin": { "pr-view": "bin/pr-view.mjs" },
