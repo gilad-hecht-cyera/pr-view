@@ -63,5 +63,8 @@ export function createStore({ fetchData, intervalMs = 60_000, onChange = () => {
       stopped = true;
       if (timer) clearTimeout(timer);
     },
+    setIntervalMs(ms) {
+      intervalMs = ms;
+    },
   };
 }

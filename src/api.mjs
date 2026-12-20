@@ -1,4 +1,5 @@
-import { prKey } from "./events.mjs";
+import { EVENT_KINDS, prKey } from "./events.mjs";
+import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
 
@@ -241,6 +242,25 @@ function requirePr(input) {
   return ref;
 }
 
+const READ_ONLY_SETTINGS = {
+  path: null,
+  current: {},
+  async save() {
+    throw new HttpError(503, "This server has no settings file");
+  },
+};
+
+export function settingsJson(settings) {
+  return {
+    path: settings.path,
+    settings: settings.current,
+    features: featureList(settings.current),
+    eventKinds: EVENT_KINDS,
+    notifyRoles: NOTIFY_ROLES,
+    unknownKeys: unknownKeys(settings.current),
+  };
+}
+
 export function createApi({
   store,
   events,
@@ -248,6 +268,7 @@ export function createApi({
   currentModel,
   fetchPr,
   requestReview,
+  settings = READ_ONLY_SETTINGS,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -309,6 +330,9 @@ export function createApi({
       method: "POST",
       path: /^\/api\/review-request$/,
       async run(_url, _match, req) {
+        if (!enabled(settings.current, "addPr")) {
+          throw new HttpError(403, "The Add PR feature is off: turn on features.addPr in /settings");
+        }
         const ref = requirePr((await readJson(req)).pr);
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
         const login = store.state.data.viewer.login;
@@ -317,19 +341,35 @@ export function createApi({
         return { key: ref.key, url: pr.url, title: pr.title, reviewer: login };
       },
     },
+    {
+      method: "GET",
+      path: /^\/api\/settings$/,
+      async run() {
+        return settingsJson(settings);
+      },
+    },
+    {
+      method: "PUT",
+      path: /^\/api\/settings$/,
+      async run(_url, _match, req) {
+        await settings.save(await readJson(req));
+        return settingsJson(settings);
+      },
+    },
   ];
 
   return async function handle(req, res, url) {
     if (!url.pathname.startsWith("/api/")) return false;
-    const route = routes.find((r) => r.path.test(url.pathname));
+    const matching = routes.filter((r) => r.path.test(url.pathname));
+    const route = matching.find((r) => r.method === req.method);
     try {
-      if (!route) throw new HttpError(404, `No route ${url.pathname}`);
-      if (route.method !== req.method) throw new HttpError(405, `Use ${route.method} for ${url.pathname}`);
+      if (!matching.length) throw new HttpError(404, `No route ${url.pathname}`);
+      if (!route) throw new HttpError(405, `Use ${matching.map((r) => r.method).join(" or ")} for ${url.pathname}`);
       sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req, res));
     } catch (err) {
       const status = err instanceof HttpError || (err.status >= 400 && err.status < 500) ? err.status : 502;
       if (status >= 500) logError(err);
-      sendJson(res, status, { error: String(err.message ?? err) });
+      sendJson(res, status, { error: String(err.message ?? err), ...(err.errors ? { errors: err.errors } : {}) });
     }
     return true;
   };

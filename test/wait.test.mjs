@@ -282,4 +282,53 @@ describe("runCommand", () => {
     assert.deepEqual(JSON.parse(seen[0][1].body), { pr: "o/r#1" });
     assert.equal(await runCommand("add", [], {}, { fetch: impl, out: o.out }), EXIT.error);
   });
+
+  it("reads settings, and sets or unsets keys with one PUT of the whole file", async () => {
+    const seen = [];
+    let current = { pollSeconds: 60, lanes: [{ name: "auto-improve" }], features: { jira: false } };
+    const impl = async (url, init = {}) => {
+      seen.push([url, init.method ?? "GET", init.body && JSON.parse(init.body)]);
+      if (init.method === "PUT") current = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ settings: current }) };
+    };
+    const o = capture();
+    assert.equal(await runCommand("settings", [], {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.deepEqual(seen.map(([, m]) => m), ["GET"]);
+
+    const args = ["set", "features.teamQueue=false", "lanes[0].enabled=false", "defaultLane=Mine", "hideLabels=[\"agent\"]"];
+    assert.equal(await runCommand("settings", args, {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.equal(seen.at(-1)[0], "http://localhost:7878/api/settings");
+    assert.deepEqual(seen.at(-1)[2], {
+      pollSeconds: 60,
+      lanes: [{ name: "auto-improve", enabled: false }],
+      features: { jira: false, teamQueue: false },
+      defaultLane: "Mine",
+      hideLabels: ["agent"],
+    });
+
+    assert.equal(await runCommand("settings", ["unset", "features", "lanes[0]"], {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.deepEqual(seen.at(-1)[2], { pollSeconds: 60, lanes: [], defaultLane: "Mine", hideLabels: ["agent"] });
+  });
+
+  it("reports bad settings commands without saving", async () => {
+    const methods = [];
+    const impl = async (_url, init = {}) => {
+      methods.push(init.method ?? "GET");
+      return { ok: true, status: 200, json: async () => ({ settings: {} }) };
+    };
+    for (const args of [["set"], ["set", "pollSeconds"], ["set", "=3"], ["set", "a..b=1"], ["reset"]]) {
+      const o = capture();
+      assert.equal(await runCommand("settings", args, {}, { fetch: impl, out: o.out }), EXIT.error, args.join(" "));
+    }
+    assert.ok(!methods.includes("PUT"));
+  });
+
+  it("passes the server's validation error through", async () => {
+    const impl = async (_url, init = {}) =>
+      init.method === "PUT"
+        ? { ok: false, status: 400, json: async () => ({ error: "pollSeconds: must be a whole number of seconds, at least 10" }) }
+        : { ok: true, status: 200, json: async () => ({ settings: {} }) };
+    const o = capture();
+    assert.equal(await runCommand("settings", ["set", "pollSeconds=5"], {}, { fetch: impl, out: o.out }), EXIT.error);
+  });
 });
