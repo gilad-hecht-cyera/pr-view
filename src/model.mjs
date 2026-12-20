@@ -174,6 +174,10 @@ function byUpdated(a, b) {
   return b.updatedAt.localeCompare(a.updatedAt);
 }
 
+function branchKey(pr, branch) {
+  return `${pr.repository.nameWithOwner}:${branch}`;
+}
+
 function dedupe(prs) {
   const seen = new Map();
   for (const pr of prs) seen.set(pr.url, pr);
@@ -198,13 +202,13 @@ export function buildModel({ viewer, results }, config = {}) {
   const me = viewer.login;
   const lanes = activeLanes(config);
   const mineRaw = dedupe(results.mine ?? []);
-  const headToNumber = new Map(mineRaw.map((pr) => [pr.headRefName, pr.number]));
+  const headToNumber = new Map(mineRaw.map((pr) => [branchKey(pr, pr.headRefName), pr.number]));
 
   const mine = mineRaw.sort(byUpdated).map((pr) => {
     const card = enrich(pr, me);
     card.column = classifyMine(pr, card.people);
     card.lane = matchLane(pr, lanes) ?? config.defaultLane ?? "My PRs";
-    card.stackedOn = headToNumber.get(pr.baseRefName) ?? null;
+    card.stackedOn = headToNumber.get(branchKey(pr, pr.baseRefName)) ?? null;
     return card;
   });
 

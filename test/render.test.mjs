@@ -200,3 +200,64 @@ describe("defer", () => {
     assert.match(menu({ deferDays: 5 }), /data-defer-days="5" class="default">5 days</);
   });
 });
+
+describe("stacks", () => {
+  const mine = (head, base, day, overrides = {}) =>
+    pr({ author: user(ME), headRefName: head, baseRefName: base, updatedAt: `2026-12-0${day}T00:00:00Z`, ...overrides });
+  const page = (prs) => render(buildModel({ viewer, results: { mine: prs } }));
+  const column = (html, id) => html.match(new RegExp(`<section class="col col-${id}[\\s\\S]*?</section>`))[0];
+  const order = (html, id) => [...column(html, id).matchAll(/<article [^>]*data-pr="o\/r#(\d+)"/g)].map((match) => Number(match[1]));
+  const underBase = (html) => [...html.matchAll(/<article class="card under-base" data-pr="o\/r#(\d+)"/g)].map((match) => Number(match[1]));
+
+  it("keeps a stack together, base on top, where its most recent PR would be", () => {
+    const base = mine("s/1", "main", 1);
+    const middle = mine("s/2", "s/1", 2);
+    const tip = mine("s/3", "s/2", 5);
+    const loner = mine("l/1", "main", 4);
+    const older = mine("l/2", "main", 3);
+    const html = page([base, middle, tip, loner, older]);
+    assert.deepEqual(order(html, "review"), [base, middle, tip, loner, older].map((pull) => pull.number));
+    assert.deepEqual(underBase(html), [middle.number, tip.number]);
+  });
+
+  it("lists each branch of a forked stack under its own base", () => {
+    const root = mine("f/root", "main", 1);
+    const left = mine("f/left", "f/root", 6);
+    const right = mine("f/right", "f/root", 7);
+    const leftTop = mine("f/left-top", "f/left", 2);
+    const html = page([root, left, right, leftTop]);
+    assert.deepEqual(order(html, "review"), [root, right, left, leftTop].map((pull) => pull.number));
+    assert.deepEqual(underBase(html), [right.number, leftTop.number]);
+  });
+
+  it("marks each card with its key and its base's key", () => {
+    const base = mine("k/1", "main", 1, { isDraft: true });
+    const stacked = mine("k/2", "k/1", 2);
+    const html = page([base, stacked]);
+    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${stacked.number}" data-stacked-on="o/r#${base.number}">`));
+    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${base.number}">`));
+    assert.deepEqual(underBase(html), []);
+  });
+
+  it("draws the arrow layer in Mine only when a PR is stacked", () => {
+    const stackedPage = page([mine("d/1", "main", 1), mine("d/2", "d/1", 2)]);
+    assert.match(stackedPage, /<section class="group mine">\s*<svg class="stack-links"[^>]*>.*<marker id="stack-head"/);
+    assert.equal(stackedPage.match(/class="stack-links"/g).length, 1);
+    assert.doesNotMatch(page([mine("d/3", "main", 1)]), /class="stack-links"/);
+  });
+
+  it("keeps newest-first order and draws nothing when Stack arrows is off", () => {
+    const base = mine("o/1", "main", 1);
+    const tip = mine("o/2", "o/1", 2);
+    const off = render(buildModel({ viewer, results: { mine: [base, tip] } }), { features: { stackArrows: false } });
+    assert.deepEqual(order(off, "review"), [tip.number, base.number]);
+    assert.doesNotMatch(off, /class="stack-links"|under-base/);
+    assert.match(off, /⤷ on #/);
+  });
+
+  it("survives two PRs that are each based on the other", () => {
+    const a = mine("c/a", "c/b", 1);
+    const b = mine("c/b", "c/a", 2);
+    assert.deepEqual(order(page([a, b]), "review").sort(), [a.number, b.number].sort());
+  });
+});

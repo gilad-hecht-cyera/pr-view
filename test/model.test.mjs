@@ -227,6 +227,19 @@ describe("buildModel", () => {
     const model = buildModel({ viewer, results: { team: [pr()] } }, { features: { teamQueue: false } });
     assert.deepEqual(model.team, []);
   });
+
+  it("links a stack only to a PR from the same repo", () => {
+    const other = { nameWithOwner: "o/other", name: "other" };
+    const base = pr({ author: user(ME), headRefName: "feature" });
+    const sameBranchElsewhere = pr({ author: user(ME), headRefName: "feature", repository: other });
+    const stacked = pr({ author: user(ME), baseRefName: "feature" });
+    const orphan = pr({ author: user(ME), baseRefName: "only-elsewhere" });
+    const onlyElsewhere = pr({ author: user(ME), headRefName: "only-elsewhere", repository: other });
+    const model = buildModel({ viewer, results: { mine: [base, sameBranchElsewhere, stacked, orphan, onlyElsewhere] } });
+    const byNum = Object.fromEntries(model.mine.map((c) => [c.pr.number, c]));
+    assert.equal(byNum[stacked.number].stackedOn, base.number);
+    assert.equal(byNum[orphan.number].stackedOn, null);
+  });
 });
 
 describe("render", () => {

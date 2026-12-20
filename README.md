@@ -57,7 +57,7 @@ On each card:
 
 - Avatars are ringed by review state: green ✓ approved, red ± changes, grey … commented, dashed amber ? requested. Bots are small and grey.
 - Hover an avatar to see who it is and when they reviewed.
-- A coloured dot shows CI state. Stacked PRs show `⤷ on #N`.
+- A coloured dot shows CI state. Stacked PRs show `⤷ on #N`, sit together in their column with the base on top, and an arrow runs from each base to the PR stacked on it.
 - Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
@@ -136,6 +136,7 @@ Parts of the board beyond the basics can be turned off under `features`. Turn on
 | `jira`          | on      | Jira keys on cards                                                  |
 | `sendToAgent`   | on      | ✦ on cards, the Claude/Codex switch and the dialog. Off also refuses the agent routes |
 | `defer`         | on      | The timer on cards and the Deferred section. Off puts deferred PRs back on the board and refuses the defer routes |
+| `stackArrows`   | on      | Stacks kept together in their column with arrows between them. Off keeps newest-first order |
 
 A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
 

@@ -40,6 +40,117 @@ function restoreGroups() {
   restoreOpen("details.deferred", DEFERRED_KEY);
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const STACK_ANCHOR_Y = 20;
+const STACK_ADJACENT_GAP = 40;
+const STACK_DETOUR_RISE = 6;
+const STACK_NUDGES = [0, 6, -6, 12, -12];
+const stackLinksObserver = new ResizeObserver(drawStackLinks);
+
+function point(x, y) {
+  return Math.round(x) + " " + Math.round(y);
+}
+
+function boxWithin(element, origin) {
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left - origin.left, right: rect.right - origin.left, top: rect.top - origin.top, bottom: rect.bottom - origin.top };
+}
+
+function gutters(cardElement, origin) {
+  const col = boxWithin(cardElement.closest(".col"), origin);
+  const lane = cardElement.closest(".lane");
+  const laneInside = boxWithin(lane, origin).left + parseFloat(getComputedStyle(lane).borderLeftWidth);
+  const half = parseFloat(getComputedStyle(cardElement.closest(".board")).columnGap) / 2;
+  return { left: col.left - Math.min(half, (col.left - laneInside) / 2), right: col.right + half };
+}
+
+function isSameColumn(baseBox, stackedBox) {
+  return baseBox.left < stackedBox.right && stackedBox.left < baseBox.right;
+}
+
+function withinRoute(baseElement, baseBox, stackedBox, origin) {
+  const gap = stackedBox.top - baseBox.bottom;
+  if (gap >= 0 && gap < STACK_ADJACENT_GAP) {
+    const x = (Math.max(baseBox.left, stackedBox.left) + Math.min(baseBox.right, stackedBox.right)) / 2;
+    return [[x, baseBox.bottom + 1], [x, stackedBox.top - 1]];
+  }
+  const gutter = gutters(baseElement, origin).left;
+  const baseY = baseBox.top + STACK_ANCHOR_Y;
+  const stackedY = stackedBox.top + STACK_ANCHOR_Y;
+  return [[baseBox.left, baseY], [gutter, baseY], [gutter, stackedY], [stackedBox.left, stackedY]];
+}
+
+function acrossRoute(baseElement, stackedElement, baseBox, stackedBox, origin) {
+  const [from, to] = stackedBox.left >= baseBox.right ? ["right", "left"] : ["left", "right"];
+  const leave = gutters(baseElement, origin)[from];
+  const enter = gutters(stackedElement, origin)[to];
+  const baseY = baseBox.top + STACK_ANCHOR_Y;
+  const stackedY = stackedBox.top + STACK_ANCHOR_Y;
+  const start = [baseBox[from], baseY];
+  const end = [stackedBox[to], stackedY];
+  if (Math.abs(leave - enter) < 2) return [start, [leave, baseY], [leave, stackedY], end];
+  const boardTops = [baseElement, stackedElement].map((element) => boxWithin(element.closest(".board"), origin).top);
+  const above = Math.max(...boardTops) - STACK_DETOUR_RISE;
+  return [start, [leave, baseY], [leave, above], [enter, above], [enter, stackedY], end];
+}
+
+function segmentBetween(start, end) {
+  const isVertical = start[0] === end[0];
+  const [from, to] = (isVertical ? [start[1], end[1]] : [start[0], end[0]]).sort((first, second) => first - second);
+  return { isVertical, at: isVertical ? start[0] : start[1], from, to };
+}
+
+function isOverlapping(segment, other) {
+  return segment.isVertical === other.isVertical && Math.abs(segment.at - other.at) < 4 && segment.from < other.to && other.from < segment.to;
+}
+
+function nudge(route, taken) {
+  for (let index = 1; index < route.length - 2; index++) {
+    const segment = segmentBetween(route[index], route[index + 1]);
+    const shift = STACK_NUDGES.find((offset) => !taken.some((other) => isOverlapping({ ...segment, at: segment.at + offset }, other))) ?? 0;
+    const axis = segment.isVertical ? 0 : 1;
+    route[index][axis] += shift;
+    route[index + 1][axis] += shift;
+    taken.push({ ...segment, at: segment.at + shift });
+  }
+  return route;
+}
+
+function stackLinkPath(baseElement, stackedElement, origin, taken) {
+  const baseBox = boxWithin(baseElement, origin);
+  const stackedBox = boxWithin(stackedElement, origin);
+  const route = isSameColumn(baseBox, stackedBox)
+    ? withinRoute(baseElement, baseBox, stackedBox, origin)
+    : acrossRoute(baseElement, stackedElement, baseBox, stackedBox, origin);
+  return "M" + nudge(route, taken).map(([x, y]) => point(x, y)).join("L");
+}
+
+function stackLink(pathData) {
+  const link = document.createElementNS(SVG_NS, "path");
+  link.setAttribute("d", pathData);
+  link.setAttribute("marker-end", "url(#stack-head)");
+  return link;
+}
+
+function drawStackLinks() {
+  const group = document.querySelector(".group.mine");
+  const layer = group?.querySelector(".stack-links g");
+  if (!layer) return;
+  const origin = group.getBoundingClientRect();
+  const cards = new Map([...group.querySelectorAll(".card[data-pr]")].map((element) => [element.dataset.pr, element]));
+  const taken = [];
+  const links = [...group.querySelectorAll(".card[data-stacked-on]")]
+    .filter((element) => cards.has(element.dataset.stackedOn))
+    .map((element) => stackLink(stackLinkPath(cards.get(element.dataset.stackedOn), element, origin, taken)));
+  layer.replaceChildren(...links);
+}
+
+function watchStackLinks() {
+  stackLinksObserver.disconnect();
+  const group = document.querySelector(".group.mine");
+  if (group) stackLinksObserver.observe(group);
+}
+
 async function swap() {
   const res = await fetch("/", { cache: "no-store" });
   if (!res.ok) return;
@@ -53,6 +164,7 @@ async function swap() {
     restoreGroups();
     scheduleWake();
     paintAgent();
+    watchStackLinks();
   };
   if (document.startViewTransition) document.startViewTransition(apply);
   else apply();
@@ -408,5 +520,6 @@ paintBell();
 paintAgent();
 setUpAgent();
 setUpDefer();
+watchStackLinks();
 connect();
 paint();
