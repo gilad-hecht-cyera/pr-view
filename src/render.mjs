@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
 import { prKey } from "./events.mjs";
 import { relativeTime } from "./model.mjs";
+import { enabled } from "./settings.mjs";
 
-const esc = (s) =>
+export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const MINE_COLUMNS = [
@@ -27,6 +27,10 @@ const STATE_LABEL = {
 };
 
 const LANE_COLORS = ["#c792ea", "#f78c6c", "#82aaff", "#ffcb6b", "#c3e88d", "#89ddff"];
+
+export function laneColor(config, name, i) {
+  return config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
+}
 
 export function tabName(pr) {
   return `pr:${pr.repository.nameWithOwner}#${pr.number}`;
@@ -66,7 +70,7 @@ function avatarMini(viewer) {
 }
 
 function jiraChip(key, config) {
-  if (!key) return "";
+  if (!key || !enabled(config, "jira")) return "";
   const link = config.jiraBaseUrl
     ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="jira:${esc(key)}" title="Open in Jira">↗</a>`
     : "";
@@ -130,7 +134,7 @@ function card(c, { config, viewer, kind }) {
     <span class="spacer"></span>
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
-    ${kind === "mine" && needsAgent(c) ? agentButton(pr) : ""}
+    ${kind === "mine" && needsAgent(c) && enabled(config, "sendToAgent") ? agentButton(pr) : ""}
   </div>
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
@@ -183,10 +187,9 @@ export function favicon(pending = 0) {
 export function render(model, config = {}, { generatedAt = new Date(), version = "" } = {}) {
   const { viewer } = model;
   const ctx = { config, viewer };
-  const laneColor = (name, i) => config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
 
   const lanes = model.laneNames
-    .map((name, i) => ({ name, color: laneColor(name, i), cards: model.mine.filter((c) => c.lane === name) }))
+    .map((name, i) => ({ name, color: laneColor(config, name, i), cards: model.mine.filter((c) => c.lane === name) }))
     .filter((l) => l.cards.length)
     .map(
       (l) => `<div class="lane" style="--lane:${l.color}">
@@ -215,21 +218,18 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(n(model.reviewing, "todo") + n(model.reviewing, "rereview")))}">
 <title>PReView · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
-<style>${CSS}</style>
-<script type="module">${CLIENT_JS}</script>
+<link rel="stylesheet" href="/assets/board.css">
+<script type="module" src="/assets/board.js"></script>
 </head>
 <body data-version="${esc(version)}">
 <header class="masthead">
-  <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
+  <a class="me-link" href="/settings" title="Settings and features"><img class="me" src="${esc(viewer.avatarUrl)}" alt="Settings" referrerpolicy="no-referrer"><span class="me-gear" aria-hidden="true">⚙</span></a>
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button>${agentSwitch(config)}</p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button>${enabled(config, "notifications") ? `<button id="notify" class="refresh bell" type="button" hidden>🔕</button>` : ""}${enabled(config, "sendToAgent") ? agentSwitch(config) : ""}</p>
   </div>
   <span class="spacer"></span>
-  <form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
-    <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>
-    <button type="submit">Add</button>
-  </form>
+  ${enabled(config, "addPr") ? ADD_PR_FORM : ""}
   <div class="stats">${stats}</div>
 </header>
 
@@ -256,7 +256,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   }
 </main>
 
-${AGENT_DIALOG}
+${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
 
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
@@ -264,677 +264,26 @@ ${AGENT_DIALOG}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · ✦ sends the PR's issues to an agent · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>
 `;
 }
 
-const CLIENT_JS = `
-const status = document.getElementById("status");
-const label = status.querySelector("span");
-const button = document.getElementById("refresh");
-const bell = document.getElementById("notify");
-const TEAM_KEY = "pr-view:team-open";
-const MUTE_KEY = "pr-view:muted";
-const SEEN_KEY = "pr-view:seen";
-let fetchedAt = status.dataset.at;
-let live = { refreshing: false, error: null, connected: false };
+const ADD_PR_FORM = `<form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
+    <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>
+    <button type="submit">Add</button>
+  </form>`;
 
-function ago(iso) {
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-  if (s < 10) return "just now";
-  if (s < 60) return s + "s ago";
-  const m = Math.round(s / 60);
-  if (m < 60) return m + "m ago";
-  return Math.round(m / 60) + "h ago";
-}
-
-function paint() {
-  status.className = "status" + (live.refreshing ? " busy" : live.error ? " err" : live.connected ? " live" : " off");
-  if (live.refreshing) label.textContent = "updating…";
-  else if (live.error) label.textContent = "GitHub error, showing data from " + ago(fetchedAt);
-  else if (!live.connected) label.textContent = "server offline, data from " + ago(fetchedAt);
-  else label.textContent = "updated " + ago(fetchedAt);
-  status.title = live.error ?? "Last fetched " + new Date(fetchedAt).toLocaleString();
-  button.disabled = live.refreshing;
-}
-
-function restoreTeam() {
-  const team = document.querySelector("details.team");
-  if (!team) return;
-  team.open = localStorage.getItem(TEAM_KEY) === "1";
-  team.addEventListener("toggle", () => localStorage.setItem(TEAM_KEY, team.open ? "1" : "0"));
-}
-
-async function swap() {
-  const res = await fetch("/", { cache: "no-store" });
-  if (!res.ok) return;
-  const next = new DOMParser().parseFromString(await res.text(), "text/html");
-  const apply = () => {
-    document.querySelector("main").replaceWith(next.querySelector("main"));
-    document.querySelector(".stats").replaceWith(next.querySelector(".stats"));
-    document.title = next.title;
-    document.querySelector("link[rel=icon]").href = next.querySelector("link[rel=icon]").href;
-    document.body.dataset.version = next.body.dataset.version;
-    restoreTeam();
-    paintAgent();
-  };
-  if (document.startViewTransition) document.startViewTransition(apply);
-  else apply();
-}
-
-function readSeen() {
-  try {
-    return JSON.parse(localStorage.getItem(SEEN_KEY));
-  } catch {
-    return null;
-  }
-}
-
-function writeSeen(seen) {
-  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
-}
-
-const muted = () => localStorage.getItem(MUTE_KEY) === "1";
-
-function paintBell() {
-  if (!("Notification" in window)) return;
-  const p = Notification.permission;
-  const on = p === "granted" && !muted();
-  bell.hidden = false;
-  bell.textContent = on ? "🔔" : "🔕";
-  bell.classList.toggle("on", on);
-  bell.title =
-    p === "denied"
-      ? "Notifications are blocked: allow them for this site in the browser settings"
-      : p === "default"
-        ? "Turn on notifications"
-        : on
-          ? "Notifications on (click to mute)"
-          : "Notifications muted (click to unmute)";
-}
-
-async function toggleBell() {
-  if (Notification.permission === "default") await Notification.requestPermission();
-  else if (Notification.permission === "granted") localStorage.setItem(MUTE_KEY, muted() ? "0" : "1");
-  paintBell();
-}
-
-function onHello(hello) {
-  const seen = readSeen();
-  if (!seen) writeSeen({ boot: hello.boot, id: hello.cursor });
-  else if (seen.boot !== hello.boot) writeSeen({ boot: hello.boot, id: 0 });
-}
-
-function onNotify(n) {
-  const seen = readSeen();
-  if (seen && seen.boot === n.boot && n.id <= seen.id) return;
-  writeSeen({ boot: n.boot, id: n.id });
-  if (!("Notification" in window) || Notification.permission !== "granted" || muted()) return;
-  const note = new Notification(n.title, { body: n.body, tag: "pr-view:" + n.boot + ":" + n.id });
-  note.onclick = () => {
-    window.open(n.pr.url, "pr:" + n.pr.key);
-    note.close();
-  };
-}
-
-function connect() {
-  const seen = readSeen();
-  const es = new EventSource("/events" + (seen ? "?boot=" + seen.boot + "&since=" + seen.id : ""));
-  es.addEventListener("hello", (e) => onHello(JSON.parse(e.data)));
-  es.addEventListener("notify", (e) => onNotify(JSON.parse(e.data)));
-  es.addEventListener("state", (e) => {
-    const s = JSON.parse(e.data);
-    live = { refreshing: s.refreshing, error: s.error, connected: true };
-    if (s.fetchedAt) fetchedAt = s.fetchedAt;
-    if (s.version && s.version !== document.body.dataset.version) swap();
-    paint();
-  });
-  es.onerror = () => {
-    live.connected = false;
-    paint();
-  };
-}
-
-async function refreshNow() {
-  live.refreshing = true;
-  paint();
-  await fetch("/refresh", { method: "POST" }).catch(() => {});
-}
-
-const toast = Object.assign(document.createElement("div"), { className: "toast" });
-document.body.append(toast);
-let toastTimer;
-
-function showToast(text, { prefix = "Copied ", error = false, ms = 1400 } = {}) {
-  toast.replaceChildren(prefix, Object.assign(document.createElement("b"), { textContent: text }));
-  toast.classList.toggle("error", error);
-  toast.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), ms);
-}
-
-const addForm = document.getElementById("add-pr");
-
-async function addPr(e) {
-  e.preventDefault();
-  const input = addForm.elements.pr;
-  const pr = input.value.trim();
-  if (!pr) return;
-  addForm.classList.add("busy");
-  input.disabled = true;
-  try {
-    const res = await fetch("/api/review-request", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pr }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
-    input.value = "";
-    showToast(body.key, { prefix: "Requested your review on ", ms: 3000 });
-  } catch (err) {
-    showToast(err.message, { prefix: "Could not add: ", error: true, ms: 5000 });
-  } finally {
-    addForm.classList.remove("busy");
-    input.disabled = false;
-    input.focus();
-  }
-}
-
-async function copy(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const area = Object.assign(document.createElement("textarea"), { value: text });
-    document.body.append(area);
-    area.select();
-    document.execCommand("copy");
-    area.remove();
-  }
-}
-
-const AGENT_KEY = "pr-view:agent";
-const AGENT_LABELS = { claude: "Claude", codex: "Codex" };
-const agentDialog = document.getElementById("agent-dialog");
-const agentText = document.getElementById("agent-prompt");
-const agentSend = document.getElementById("agent-send");
-const agentCopy = document.getElementById("agent-copy");
-const agentNote = document.getElementById("agent-note");
-const AGENT_HINT = agentNote.textContent;
-let agentPr = null;
-
-const chosenAgent = () => (localStorage.getItem(AGENT_KEY) === "codex" ? "codex" : "claude");
-const agentModelLabel = (agent) => document.querySelector('[data-agent-choice="' + agent + '"]').dataset.model;
-
-function paintAgent() {
-  const agent = chosenAgent();
-  for (const choice of document.querySelectorAll("[data-agent-choice]")) {
-    const on = choice.dataset.agentChoice === agent;
-    choice.classList.toggle("on", on);
-    choice.setAttribute("aria-pressed", String(on));
-  }
-  for (const go of document.querySelectorAll("[data-agent-pr]")) go.title = "Send to " + AGENT_LABELS[agent];
-  document.getElementById("agent-title").textContent = "Send to " + AGENT_LABELS[agent];
-  document.getElementById("agent-model").textContent = agentModelLabel(agent);
-}
-
-function chooseAgent(agent) {
-  localStorage.setItem(AGENT_KEY, agent);
-  paintAgent();
-}
-
-function showAgentPrompt(text, ready) {
-  agentText.value = text;
-  agentText.readOnly = !ready;
-  agentSend.disabled = !ready;
-  agentCopy.disabled = !ready;
-}
-
-function showAgentNote(text, error = false) {
-  agentNote.textContent = text;
-  agentNote.classList.toggle("error", error);
-}
-
-async function loadAgentPrompt(key) {
-  const res = await fetch("/api/pr/" + key.replace("#", "/") + "/agent-prompt", { cache: "no-store" });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
-  return body.prompt;
-}
-
-async function openAgent(key) {
-  agentPr = key;
-  document.getElementById("agent-pr").textContent = key;
-  showAgentNote(AGENT_HINT);
-  showAgentPrompt("Collecting threads, change requests and failing checks…", false);
-  agentDialog.showModal();
-  try {
-    const prompt = await loadAgentPrompt(key);
-    if (agentPr !== key) return;
-    showAgentPrompt(prompt, true);
-    agentText.focus();
-    agentText.setSelectionRange(0, 0);
-    agentText.scrollTop = 0;
-  } catch (err) {
-    if (agentPr === key) showAgentPrompt("Could not build the prompt: " + err.message, false);
-  }
-}
-
-async function startAgentSession(agent) {
-  const res = await fetch("/api/agent-session", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pr: agentPr, agent, prompt: agentText.value }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
-}
-
-async function sendAgent() {
-  if (agentSend.disabled) return;
-  const agent = chosenAgent();
-  agentSend.disabled = true;
-  showAgentNote("Opening " + AGENT_LABELS[agent] + "…");
-  try {
-    await startAgentSession(agent);
-    agentDialog.close();
-    showToast(agentPr, { prefix: "Opened " + AGENT_LABELS[agent] + " on ", ms: 3000 });
-  } catch (err) {
-    agentSend.disabled = false;
-    showAgentNote("Could not start: " + err.message, true);
-  }
-}
-
-async function copyAgentPrompt() {
-  if (agentCopy.disabled) return;
-  await copy(agentText.value);
-  showAgentNote("Copied. Paste it into any agent.");
-}
-
-document.addEventListener("click", (e) => {
-  const go = e.target.closest("[data-agent-pr]");
-  const choice = e.target.closest("[data-agent-choice]");
-  if (choice) chooseAgent(choice.dataset.agentChoice);
-  if (!go) return;
-  e.preventDefault();
-  e.stopPropagation();
-  openAgent(go.dataset.agentPr);
-});
-document.getElementById("agent-cancel").addEventListener("click", () => agentDialog.close());
-agentSend.addEventListener("click", sendAgent);
-agentCopy.addEventListener("click", copyAgentPrompt);
-agentText.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendAgent();
-});
-
-document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-copy]");
-  if (!el) return;
-  e.preventDefault();
-  e.stopPropagation();
-  await copy(el.dataset.copy);
-  el.classList.add("copied");
-  setTimeout(() => el.classList.remove("copied"), 1200);
-  showToast(el.dataset.copy);
-});
-
-button.addEventListener("click", refreshNow);
-bell.addEventListener("click", toggleBell);
-addForm.addEventListener("submit", addPr);
-document.addEventListener("keydown", (e) => {
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-  if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && !agentDialog.open) refreshNow();
-});
-setInterval(paint, 5000);
-restoreTeam();
-paintBell();
-paintAgent();
-connect();
-paint();
-`;
 
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
-  `script-src 'sha256-${createHash("sha256").update(CLIENT_JS).digest("base64")}'`,
-  "style-src 'unsafe-inline'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
   "img-src https: data:",
   "connect-src 'self'",
   "form-action 'self'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
 ].join("; ");
-
-const CSS = `
-:root {
-  color-scheme: dark light;
-  --bg: #0f0e15;
-  --bg2: #15131d;
-  --panel: #17151f;
-  --card: #211e2e;
-  --card-hi: #2a263b;
-  --line: #3b3652;
-  --text: #f7f5ff;
-  --muted: #bdb7d6;
-  --faint: #8e88aa;
-  --ok: #7ee2a8;
-  --bad: #ff7a90;
-  --warn: #ffc56b;
-  --info: #8fb4ff;
-  --violet: #d8adff;
-  --glow-a: 9%;
-  --glow-b: 7%;
-  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
-  --sans: "Inter", ui-sans-serif, -apple-system, "SF Pro Text", system-ui, sans-serif;
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f5f3fb; --bg2: #ece8f7; --panel: #ffffffaa; --card: #ffffff; --card-hi: #faf8ff;
-    --line: #dcd6ee; --text: #221d36; --muted: #6a6386; --faint: #a39dbb;
-    --ok: #1f9d5c; --bad: #d63a57; --warn: #c27a00; --info: #3b6ee0; --violet: #8b4fd1;
-    --glow-a: 18%; --glow-b: 14%;
-  }
-}
-* { box-sizing: border-box; }
-html { background: var(--bg); }
-body {
-  margin: 0; color: var(--text); font: 14px/1.4 var(--sans);
-  background:
-    radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--violet) var(--glow-a), transparent), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, color-mix(in srgb, var(--info) var(--glow-b), transparent), transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
-  min-height: 100vh;
-}
-a { color: inherit; text-decoration: none; }
-.spacer { flex: 1; }
-.copy {
-  all: unset; position: relative; z-index: 2; cursor: copy; display: inline-flex; align-items: center;
-  border-radius: 6px; outline: 1px dashed transparent; outline-offset: 2px;
-  transition: outline-color .12s, background .12s, color .12s;
-}
-.copy::after {
-  content: "⧉"; display: inline-block; overflow: hidden; width: 0; opacity: 0; margin-left: 0;
-  font: 600 11px var(--sans); color: var(--muted); transition: width .12s, opacity .12s, margin .12s;
-}
-.copy:hover, .copy:focus-visible { outline-color: var(--muted); }
-.copy:hover::after, .copy:focus-visible::after, .copy.copied::after { width: 11px; opacity: 1; margin-left: 4px; }
-.copy.copied { outline-color: var(--ok); }
-.copy.copied::after { content: "✓"; color: var(--ok); }
-.go { display: inline-block; margin-left: 6px; opacity: 0; transform: translate(-3px, 2px); color: var(--muted); transition: opacity .12s, transform .12s; }
-.card:hover .go, .row:hover .go { opacity: 1; transform: none; }
-.card:has(.copy:hover) .go, .row:has(.copy:hover) .go, .card:has(.jira-go:hover) .go { opacity: 0; }
-.toast {
-  position: fixed; left: 50%; bottom: 28px; z-index: 50; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
-  padding: 8px 16px; border-radius: 999px; font: 600 13px var(--sans); color: var(--bg);
-  background: var(--text); box-shadow: 0 10px 30px #0006; transition: opacity .18s, transform .18s;
-}
-.toast b { font-family: var(--mono); }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
-.toast.error { background: var(--bad); }
-.add-pr { display: flex; align-items: center; gap: 6px; }
-.add-pr input {
-  width: 270px; padding: 6px 12px; border-radius: 999px; font: 12px var(--mono); color: var(--text);
-  background: var(--panel); border: 1px solid var(--line); outline: none;
-}
-.add-pr input:focus { border-color: var(--violet); }
-.add-pr input::placeholder { color: var(--faint); font-family: var(--sans); }
-.add-pr button {
-  padding: 6px 12px; border-radius: 999px; font: 600 12px var(--sans); cursor: pointer;
-  color: var(--violet); background: none; border: 1px solid var(--violet);
-}
-.add-pr button:hover { background: color-mix(in srgb, var(--violet) 16%, transparent); }
-.add-pr.busy button { opacity: .5; pointer-events: none; }
-
-.masthead {
-  display: flex; align-items: center; gap: 16px; padding: 22px 32px;
-  position: sticky; top: 0; z-index: 10;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(1.4);
-  border-bottom: 1px solid var(--line);
-}
-.masthead .me { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 2px var(--violet), 0 0 24px color-mix(in srgb, var(--violet) 50%, transparent); }
-.masthead h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
-.masthead .sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-.status { display: inline-flex; align-items: center; gap: 6px; }
-.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.status.live i { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.status.busy i { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
-.status.err i, .status.off i { background: var(--bad); }
-.status.err, .status.off { color: var(--bad); }
-.refresh {
-  margin-left: 8px; font: 600 13px var(--sans); color: var(--muted); background: none; cursor: pointer;
-  border: 1px solid var(--line); border-radius: 999px; width: 22px; height: 22px; line-height: 1; padding: 0;
-  transition: color .15s, border-color .15s, transform .4s;
-}
-.refresh:hover { color: var(--text); border-color: var(--muted); transform: rotate(90deg); }
-.refresh:disabled { opacity: .5; animation: spin 1s linear infinite; }
-.bell { margin-left: 4px; font-size: 11px; filter: grayscale(1); opacity: .6; }
-.bell.on { filter: none; opacity: 1; }
-.bell:hover { transform: none; }
-@keyframes spin { to { transform: rotate(360deg); } }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
-.stats { display: flex; gap: 10px; flex-wrap: wrap; }
-.stat {
-  display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px;
-  background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12px;
-}
-.stat b { font: 700 16px var(--mono); color: var(--text); }
-.stat-todo:not(.zero) { border-color: var(--violet); } .stat-todo:not(.zero) b { color: var(--violet); }
-.stat-rereview:not(.zero) { border-color: var(--warn); } .stat-rereview:not(.zero) b { color: var(--warn); }
-.stat-attention:not(.zero) { border-color: var(--bad); } .stat-attention:not(.zero) b { color: var(--bad); }
-.stat-approved:not(.zero) { border-color: var(--ok); } .stat-approved:not(.zero) b { color: var(--ok); }
-.stat.zero { opacity: .55; }
-
-main { padding: 8px 32px 40px; display: grid; gap: 28px; }
-.group-title {
-  font-size: 13px; text-transform: uppercase; letter-spacing: .14em; color: var(--muted);
-  margin: 18px 0 12px; display: inline-flex; align-items: center; gap: 8px;
-}
-.group-title span, .pill span { font: 600 11px var(--mono); padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--text); letter-spacing: 0; }
-
-.lane { border-left: 3px solid var(--lane); padding-left: 16px; margin-bottom: 22px; }
-.pill {
-  display: inline-flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 4px 14px;
-  border-radius: 999px; font-size: 13px; font-weight: 700; color: #1a1726;
-  background: var(--lane); box-shadow: 0 4px 18px color-mix(in srgb, var(--lane) 35%, transparent);
-}
-.pill span { background: #0002; color: #1a1726; }
-
-.board { display: grid; gap: 14px; align-items: start; }
-.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 1300px) { .cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .cols-4, .cols-3 { grid-template-columns: 1fr; } main, .masthead { padding-inline: 16px; } }
-
-.col {
-  --tone: var(--muted);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 10px;
-  display: grid; gap: 10px; min-height: 84px;
-  border-top: 3px solid var(--tone);
-}
-.col-draft { --tone: var(--faint); }
-.col-review { --tone: var(--info); }
-.col-attention { --tone: var(--bad); }
-.col-approved { --tone: var(--ok); }
-.col-todo { --tone: var(--violet); }
-.col-rereview { --tone: var(--warn); }
-.col-done { --tone: var(--ok); }
-.col > header { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px; }
-.col h3 { margin: 0; font-size: 13px; color: var(--tone); letter-spacing: .02em; }
-.col .count { font: 600 11px var(--mono); color: var(--muted); }
-.col .hint { margin-left: auto; color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.col-draft .card { opacity: .72; }
-@media (prefers-color-scheme: dark) { .col-draft .card { opacity: .88; } }
-.empty { color: var(--faint); font-size: 12px; text-align: center; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
-.empty.big { padding: 32px; font-size: 14px; }
-
-.card {
-  position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-  padding: 10px 12px; display: grid; gap: 8px;
-  transition: transform .12s ease, background .12s ease, box-shadow .12s ease, border-color .12s;
-}
-.card:hover { transform: translateY(-2px); background: var(--card-hi); border-color: color-mix(in srgb, var(--tone) 60%, var(--line)); box-shadow: 0 10px 28px #0005; opacity: 1; }
-.card.is-failing { box-shadow: inset 3px 0 0 var(--bad); }
-.card .title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: 1; }
-.card .title { font-weight: 600; font-size: 14px; line-height: 1.35; }
-.card:hover .title { color: #fff; }
-@media (prefers-color-scheme: light) { .card:hover .title { color: #000; } }
-.card:has(.copy:hover, .jira-go:hover) { transform: none; box-shadow: none; }
-.card:has(.copy:hover, .jira-go:hover) .title { color: var(--text); }
-
-.top { display: flex; align-items: center; gap: 8px; }
-.num { font: 700 17px var(--mono); letter-spacing: -0.02em; color: var(--text); padding: 0 4px; margin-left: -4px; border-radius: 6px; }
-.num::before { content: "#"; color: var(--faint); font-weight: 500; user-select: none; -webkit-user-select: none; }
-.num:hover { background: var(--line); }
-.jira-wrap { display: inline-flex; align-items: center; position: relative; z-index: 2; }
-.jira {
-  display: inline-flex; align-items: center; gap: 2px; font: 600 12px var(--mono);
-  color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--violet) 35%, transparent);
-  padding: 1px 7px; border-radius: 6px;
-}
-.jira-go { position: relative; z-index: 2; opacity: .6; padding-left: 3px; }
-.jira-go:hover { opacity: 1; }
-.repo { font: 11px var(--mono); color: var(--faint); }
-.ci { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.ci-pass { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-.ci-fail { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
-.ci-pending { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
-.tag {
-  display: inline-block; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .06em;
-  color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px;
-  vertical-align: 2px;
-}
-
-.people { display: flex; align-items: center; gap: 6px; min-height: 30px; flex-wrap: wrap; }
-.arrow { color: var(--faint); font-size: 12px; }
-.stack-av { display: inline-flex; align-items: center; }
-.stack-av .av + .av { margin-left: -6px; }
-.stack-av .av:hover { z-index: 3; transform: scale(1.15); }
-
-.av { position: relative; z-index: 2; display: inline-block; border-radius: 50%; flex: none; transition: transform .1s; --ring: var(--line); }
-.av img { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ring); background: var(--line); }
-.av-lg { width: 30px; height: 30px; }
-.av-md { width: 26px; height: 26px; }
-.av-sm { width: 18px; height: 18px; }
-.av.bot { filter: grayscale(.8); opacity: .65; }
-.av::after {
-  position: absolute; right: -5px; bottom: -4px; width: 13px; height: 13px; border-radius: 50%;
-  font: 700 9px/13px var(--sans); text-align: center; color: #12101a; background: var(--ring);
-  box-shadow: 0 0 0 2px var(--card);
-}
-.av-sm::after { display: none; }
-.st-approved { --ring: var(--ok); } .st-approved::after { content: "✓"; }
-.st-changes_requested { --ring: var(--bad); } .st-changes_requested::after { content: "±"; }
-.st-commented { --ring: var(--muted); } .st-commented::after { content: "…"; }
-.st-dismissed { --ring: var(--faint); }
-.st-requested { --ring: transparent; } .st-requested img { box-shadow: 0 0 0 2px var(--card); outline: 2px dashed var(--warn); outline-offset: 2px; }
-.st-requested::after { content: "?"; background: var(--warn); }
-.av.rerequested img { outline: 2px dashed var(--warn); outline-offset: 3px; }
-.av.demo { background: var(--line); vertical-align: -4px; margin-right: 6px; box-shadow: 0 0 0 2px var(--ring); }
-.av.st-requested.demo { box-shadow: none; outline: 2px dashed var(--warn); }
-.team-chip { font: 11px var(--mono); color: var(--warn); border: 1px dashed color-mix(in srgb, var(--warn) 60%, transparent); border-radius: 999px; padding: 0 7px; }
-
-.sums { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.sum { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--muted); }
-.sum.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.sum.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
-.sum.wait { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
-.sum.none { background: transparent; color: var(--faint); font-weight: 500; font-style: italic; }
-
-.mine-st {
-  display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 8px; border-radius: 8px;
-  background: color-mix(in srgb, var(--mt, var(--muted)) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--mt, var(--muted)) 30%, transparent);
-}
-.mine-st b { color: var(--mt, var(--text)); font-weight: 650; }
-.mine-st i { color: var(--muted); font-style: normal; }
-.mine-st em { margin-left: auto; font-style: normal; font-weight: 700; font-size: 11px; color: var(--warn); }
-.mine-st .me-mini { width: 16px; height: 16px; border-radius: 50%; }
-.mine-st.todo { --mt: var(--violet); }
-.mine-st.rereview { --mt: var(--warn); }
-.mine-st.st-approved { --mt: var(--ok); }
-.mine-st.st-changes_requested { --mt: var(--bad); }
-.mine-st.st-commented, .mine-st.st-dismissed { --mt: var(--info); }
-
-.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; color: var(--faint); }
-.diff b { font: 600 11px var(--mono); margin-right: 4px; }
-.add { color: var(--ok); } .del { color: var(--bad); }
-.threads { color: var(--warn); font-weight: 600; }
-.stack { font-family: var(--mono); color: var(--info); }
-.conflict { color: var(--bad); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
-.ready { color: var(--ok); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
-.label {
-  font-size: 10px; padding: 0 6px; border-radius: 999px; color: var(--text);
-  border: 1px solid color-mix(in srgb, var(--lc) 60%, transparent);
-  background: color-mix(in srgb, var(--lc) 16%, transparent);
-}
-
-details.team summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 12px; }
-details.team summary::-webkit-details-marker { display: none; }
-details.team summary .group-title::before { content: "▸"; transition: transform .15s; display: inline-block; }
-details.team[open] summary .group-title::before { transform: rotate(90deg); }
-details.team .hint { color: var(--faint); font-size: 12px; }
-.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.row {
-  display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px;
-  background: var(--panel); border: 1px solid transparent; position: relative;
-}
-.row:hover { border-color: var(--line); background: var(--card); }
-.row .num { font-size: 14px; min-width: 70px; }
-.row .title { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.row .title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
-.row:hover .title { color: var(--text); }
-.row:has(.copy:hover) { border-color: transparent; background: var(--panel); }
-.row:has(.copy:hover) .title { color: var(--muted); }
-.row .when { font-size: 11px; color: var(--faint); min-width: 56px; text-align: right; }
-
-.legend kbd { font: 600 11px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
-.legend {
-  display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 16px 32px 28px;
-  color: var(--faint); font-size: 12px; border-top: 1px solid var(--line);
-}
-
-.agent-go {
-  all: unset; position: relative; z-index: 2; cursor: pointer; display: inline-grid; place-items: center;
-  width: 20px; height: 20px; border-radius: 6px; font-size: 12px; color: var(--violet);
-  transition: background .12s, transform .12s;
-}
-.agent-go:hover, .agent-go:focus-visible { background: color-mix(in srgb, var(--violet) 20%, transparent); transform: scale(1.15); }
-.card:has(.agent-go:hover) { transform: none; box-shadow: none; }
-.card:has(.agent-go:hover) .go { opacity: 0; }
-.agent-pick {
-  display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; padding: 1px 2px 1px 7px; vertical-align: 1px;
-  border: 1px solid var(--line); border-radius: 999px; color: var(--violet); font-size: 11px;
-}
-.agent-pick button {
-  all: unset; cursor: pointer; padding: 1px 8px; border-radius: 999px; font: 600 11px var(--sans); color: var(--muted);
-}
-.agent-pick button:hover { color: var(--text); }
-.agent-pick button.on { background: var(--violet); color: var(--bg); }
-.agent-dialog {
-  width: min(820px, 94vw); padding: 0; border: 1px solid var(--line); border-radius: 16px;
-  color: var(--text); background: var(--card); box-shadow: 0 24px 70px #0009;
-}
-.agent-dialog::backdrop { background: #0009; backdrop-filter: blur(3px); }
-.agent-dialog header, .agent-dialog footer { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
-.agent-dialog header b { font-size: 15px; }
-.agent-pr, .agent-model { font: 12px var(--mono); color: var(--muted); }
-.agent-dialog textarea {
-  display: block; width: 100%; height: min(62vh, 560px); margin: 0; padding: 14px 16px; resize: vertical; outline: none;
-  border: 0; border-block: 1px solid var(--line); font: 12px/1.55 var(--mono); color: var(--text); background: var(--bg2);
-}
-.agent-dialog textarea:read-only { color: var(--muted); }
-.agent-note { font-size: 12px; color: var(--faint); }
-.agent-note.error { color: var(--bad); font-weight: 600; }
-.agent-dialog footer button {
-  padding: 6px 16px; border-radius: 999px; font: 600 13px var(--sans); cursor: pointer; white-space: nowrap;
-  color: var(--muted); background: none; border: 1px solid var(--line);
-}
-.agent-dialog footer button.primary { color: var(--bg); background: var(--violet); border-color: var(--violet); }
-.agent-dialog footer button:disabled { opacity: .45; cursor: default; }
-`;

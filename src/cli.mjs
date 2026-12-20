@@ -1,11 +1,12 @@
 import { parsePrRef } from "./api.mjs";
+import { setPath } from "./settings.mjs";
 import { parseDuration } from "./wait.mjs";
 
 export const EXIT = { ok: 0, failed: 1, timeout: 2, error: 3 };
 const OUTCOME_EXIT = { met: EXIT.ok, failed: EXIT.failed, timeout: EXIT.timeout };
 export const WAIT_CHUNK_MS = 4 * 60_000;
 
-export const COMMANDS = ["wait", "status", "comments", "events", "prs", "add"];
+export const COMMANDS = ["wait", "status", "comments", "events", "prs", "add", "settings"];
 
 export class CliError extends Error {}
 
@@ -56,6 +57,40 @@ async function wait(fetchImpl, base, pr, opts, now) {
   }
 }
 
+export function parseValue(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function settingChanges(action, args) {
+  if (!args.length) throw new CliError(`settings ${action} needs at least one ${action === "set" ? "key=value" : "key"}`);
+  return args.map((arg) => {
+    if (action === "unset") return [arg, undefined];
+    const at = arg.indexOf("=");
+    if (at <= 0) throw new CliError(`Give settings as key=value, got: ${arg}`);
+    return [arg.slice(0, at), parseValue(arg.slice(at + 1))];
+  });
+}
+
+async function settingsCommand(fetchImpl, base, [action, ...args]) {
+  const current = await getJson(fetchImpl, base, "/api/settings");
+  if (!action) return current;
+  if (action !== "set" && action !== "unset") throw new CliError(`Unknown settings action ${action} (use set or unset)`);
+  let next = current.settings;
+  for (const [path, value] of settingChanges(action, args)) {
+    try {
+      next = setPath(next, path, value);
+    } catch (err) {
+      throw new CliError(err.message);
+    }
+  }
+  const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) };
+  return getJson(fetchImpl, base, "/api/settings", init);
+}
+
 export async function runCommand(command, args, opts, { fetch: fetchImpl = fetch, out = console.log, now = Date.now } = {}) {
   const base = (opts.url ?? `http://localhost:${opts.port ?? 7878}`).replace(/\/$/, "");
   const print = (v) => out(JSON.stringify(v, null, 2));
@@ -91,6 +126,10 @@ export async function runCommand(command, args, opts, { fetch: fetchImpl = fetch
     if (command === "add") {
       const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pr: prRef(args[0]).key }) };
       print(await getJson(fetchImpl, base, "/api/review-request", init));
+      return EXIT.ok;
+    }
+    if (command === "settings") {
+      print(await settingsCommand(fetchImpl, base, args));
       return EXIT.ok;
     }
     if (command === "wait") {

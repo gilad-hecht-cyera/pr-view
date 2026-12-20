@@ -1,0 +1,47 @@
+.masthead h1 a:hover { color: var(--violet); }
+.masthead code, .settings code { font: 11px var(--mono); color: var(--violet); }
+.settings { max-width: 980px; margin: 0 auto; padding-top: 24px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 20px; display: grid; gap: 12px; }
+.panel h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .14em; color: var(--muted); }
+.hint { color: var(--faint); font-size: 12px; margin: 0; }
+.field { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; gap: 4px 14px; }
+.field .hint { grid-column: 2; }
+.field .name { font-weight: 600; font-size: 13px; }
+.settings input[type=text], .settings input[type=number] {
+  width: 100%; padding: 6px 10px; border-radius: 8px; font: 12px var(--mono); color: var(--text);
+  background: var(--bg2); border: 1px solid var(--line); outline: none;
+}
+.settings input:focus { border-color: var(--violet); }
+.settings input.invalid { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.settings input[type=checkbox] { accent-color: var(--violet); width: 15px; height: 15px; }
+.settings input[type=color] { width: 34px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+.switches { display: grid; gap: 12px; }
+.switch { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch .knob { grid-row: span 2; width: 34px; height: 20px; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; margin-top: 1px; }
+.switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+.switch input:checked + .knob { background: var(--violet); }
+.switch input:checked + .knob::after { transform: translateX(14px); background: var(--bg); }
+.switch input:focus-visible + .knob { outline: 2px solid var(--violet); outline-offset: 2px; }
+.grid { border-collapse: collapse; width: 100%; }
+.grid th { font-size: 11px; text-align: left; color: var(--faint); font-weight: 600; padding: 4px 6px; }
+.grid td { padding: 4px 6px; }
+.grid.notify { width: auto; justify-self: start; }
+.notify th { text-align: center; }
+.notify th:not(:first-child), .notify td { min-width: 90px; }
+.notify td { text-align: center; }
+.notify tr:hover { background: var(--card); }
+.row-actions { white-space: nowrap; }
+.row-actions button { all: unset; cursor: pointer; padding: 2px 6px; border-radius: 6px; color: var(--muted); }
+.row-actions button:hover { background: var(--line); color: var(--text); }
+.btn {
+  justify-self: start; padding: 6px 14px; border-radius: 999px; font: 600 12px var(--sans); cursor: pointer;
+  color: var(--muted); background: none; border: 1px solid var(--line);
+}
+.btn:hover { color: var(--text); border-color: var(--muted); }
+.btn.primary { color: var(--bg); background: var(--violet); border-color: var(--violet); }
+.btn:disabled { opacity: .5; cursor: default; }
+.save-note { font-size: 12px; color: var(--faint); }
+.save-note.ok { color: var(--ok); }
+.save-note.error { color: var(--bad); font-weight: 600; }
+.errors { margin: 0; padding: 10px 14px 10px 30px; border: 1px solid var(--bad); border-radius: 12px; color: var(--bad); font: 12px var(--mono); }

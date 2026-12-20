@@ -12,6 +12,7 @@ import {
   refusalReason,
 } from "../src/api.mjs";
 import { createEventLog } from "../src/events.mjs";
+import { SettingsError, validateSettings } from "../src/settings.mjs";
 import { buildModel } from "../src/model.mjs";
 import { bot, ME, pr, review, user, viewer } from "./fixtures.mjs";
 
@@ -428,6 +429,98 @@ describe("createApi", () => {
       assert.equal((await post({ pr: "o/r#1", agent: "claude", prompt: "p" }, "text/plain")).status, 415);
       assert.equal((await post({ pr: "o/r#1", agent: "claude", prompt: "x".repeat(300_000) })).status, 413);
       assert.equal(launches.length, 2);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("refuses the agent routes when Send to agent is off", async () => {
+    let calls = 0;
+    const settings = { path: "c.json", current: { features: { sendToAgent: false } } };
+    const api = await serve(deps({ settings, agentPrompt: async () => calls++, launchAgent: async () => calls++ }));
+    try {
+      const prompt = await api.get("/api/pr/o/r/1/agent-prompt");
+      const session = await api.get("/api/agent-session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pr: "o/r#1", agent: "claude", prompt: "p" }),
+      });
+      assert.deepEqual([prompt.status, session.status], [403, 403]);
+      assert.match(session.body.error, /features\.sendToAgent/);
+      assert.equal(calls, 0);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("refuses to add a PR when the Add PR feature is off", async () => {
+    let calls = 0;
+    const settings = { path: "c.json", current: { features: { addPr: false } } };
+    const api = await serve(deps({ settings, requestReview: async () => calls++ }));
+    try {
+      const res = await api.get("/api/review-request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pr: "o/r#1" }),
+      });
+      assert.equal(res.status, 403);
+      assert.match(res.body.error, /features\.addPr/);
+      assert.equal(calls, 0);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("reads and saves settings, and returns each invalid field", async () => {
+    const saved = [];
+    const settings = {
+      path: "/x/config.json",
+      current: { pollSeconds: 60, retiredSetting: {} },
+      async save(next) {
+        const errors = validateSettings(next);
+        if (errors.length) throw new SettingsError(errors);
+        saved.push(next);
+        this.current = next;
+        return next;
+      },
+    };
+    const api = await serve(deps({ settings }));
+    const put = (body, type = "application/json") =>
+      api.get("/api/settings", { method: "PUT", headers: { "content-type": type }, body });
+    try {
+      const got = await api.get("/api/settings");
+      assert.equal(got.status, 200);
+      assert.equal(got.body.path, "/x/config.json");
+      assert.deepEqual(got.body.settings, { pollSeconds: 60, retiredSetting: {} });
+      assert.deepEqual(got.body.unknownKeys, ["retiredSetting"]);
+      assert.ok(got.body.features.every((f) => typeof f.enabled === "boolean"));
+      assert.ok(got.body.eventKinds.includes("ci_failed"));
+
+      const ok = await put(JSON.stringify({ pollSeconds: 30, features: { teamQueue: false } }));
+      assert.equal(ok.status, 200);
+      assert.equal(ok.body.features.find((f) => f.key === "teamQueue").enabled, false);
+      assert.deepEqual(saved, [{ pollSeconds: 30, features: { teamQueue: false } }]);
+
+      const bad = await put(JSON.stringify({ pollSeconds: 1, lanes: [{}] }));
+      assert.equal(bad.status, 400);
+      assert.deepEqual(bad.body.errors.map((e) => e.path), ["pollSeconds", "lanes[0].name"]);
+      assert.match(bad.body.error, /pollSeconds: must be/);
+      assert.equal((await put("{}", "text/plain")).status, 415);
+      assert.equal(saved.length, 1);
+
+      const wrong = await api.get("/api/settings", { method: "DELETE" });
+      assert.equal(wrong.status, 405);
+      assert.match(wrong.body.error, /GET or PUT/);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("can't save settings without a settings file", async () => {
+    const api = await serve(deps());
+    try {
+      const res = await api.get("/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: "{}" });
+      assert.equal(res.status, 503);
     } finally {
       api.close();
     }
