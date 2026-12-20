@@ -5,13 +5,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createApi, refusalReason } from "../src/api.mjs";
+import { loadAssets, serveAsset } from "../src/assets.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { createDashboardFetcher, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { enabled, openSettings } from "../src/settings.mjs";
-import { renderSettings, SETTINGS_CSP } from "../src/settings-page.mjs";
+import { renderSettings } from "../src/settings-page.mjs";
 import { createStore } from "../src/store.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,12 +70,12 @@ function fetcherChanged(next, prev) {
   );
 }
 
-function sendHtml(res, html, csp) {
+function sendHtml(res, html) {
   res
     .writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "content-security-policy": csp,
+      "content-security-policy": CONTENT_SECURITY_POLICY,
     })
     .end(html);
 }
@@ -188,6 +189,8 @@ async function serve() {
     for (const res of clients) res.write(": ping\n\n");
   }, 25_000).unref();
 
+  const assets = loadAssets();
+
   const server = createServer(async (req, res) => {
     const refused = refusalReason(req);
     if (refused) {
@@ -196,6 +199,7 @@ async function serve() {
     }
     const url = new URL(req.url, "http://localhost");
     try {
+      if (serveAsset(assets, req, res, url.pathname)) return;
       if (await api(req, res, url)) return;
       if (req.method === "GET" && url.pathname === "/") {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
@@ -203,11 +207,11 @@ async function serve() {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });
-        sendHtml(res, html, CONTENT_SECURITY_POLICY);
+        sendHtml(res, html);
         return;
       }
       if (req.method === "GET" && url.pathname === "/settings") {
-        sendHtml(res, renderSettings(config(), { path: settings.path }), SETTINGS_CSP);
+        sendHtml(res, renderSettings(config(), { path: settings.path }));
         return;
       }
       if (req.method === "GET" && url.pathname === "/events") {

@@ -1,27 +1,26 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { FEATURES } from "../src/settings.mjs";
-import { renderSettings, SETTINGS_CSP } from "../src/settings-page.mjs";
+import { renderSettings } from "../src/settings-page.mjs";
 import { ME, pr, user, viewer } from "./fixtures.mjs";
 
-const scriptHash = (html) => {
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
-  return createHash("sha256").update(script).digest("base64");
-};
+const scripts = (html) => [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+const styles = (html) => [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
 
 describe("CONTENT_SECURITY_POLICY", () => {
   const html = render(buildModel({ viewer, results: { mine: [pr({ author: user(ME) })] } }));
 
-  it("allows the page's only script by its hash", () => {
-    assert.equal(html.match(/<script\b/g).length, 1);
-    assert.ok(CONTENT_SECURITY_POLICY.includes(`script-src 'sha256-${scriptHash(html)}'`), CONTENT_SECURITY_POLICY);
+  it("loads its script and styles from the server's own files, with nothing inline", () => {
+    assert.deepEqual(scripts(html), ['<script type="module" src="/assets/board.js">']);
+    assert.deepEqual(styles(html), ["/assets/board.css"]);
+    assert.doesNotMatch(html, /<style\b/);
   });
 
-  it("blocks everything else by default and forbids framing", () => {
+  it("allows only the server's own scripts, blocks everything else by default and forbids framing", () => {
     const directives = CONTENT_SECURITY_POLICY.split("; ");
+    assert.ok(directives.includes("script-src 'self'"));
     assert.ok(directives.includes("default-src 'none'"));
     assert.ok(directives.includes("frame-ancestors 'none'"));
     assert.ok(directives.includes("connect-src 'self'"));
@@ -46,7 +45,7 @@ describe("render with features", () => {
     const html = board({ features });
     assert.doesNotMatch(html, /id="add-pr"|id="notify"|class="copy jira"|details class="group team"/);
     assert.match(html, /href="\/settings"/);
-    assert.equal(scriptHash(html), scriptHash(board({})));
+    assert.deepEqual(scripts(html), scripts(board({})));
   });
 });
 
@@ -60,11 +59,13 @@ describe("renderSettings", () => {
   };
   const html = renderSettings(config, { path: "/home/me/config.json" });
 
-  it("allows its only script by its own hash", () => {
-    assert.equal(html.match(/<script type="module"/g).length, 1);
-    assert.ok(SETTINGS_CSP.includes(`script-src 'sha256-${scriptHash(html)}'`));
-    assert.ok(SETTINGS_CSP.split("; ").includes("frame-ancestors 'none'"));
-    assert.notEqual(SETTINGS_CSP, CONTENT_SECURITY_POLICY);
+  it("loads its script and the shared styles from files, besides the settings as data", () => {
+    assert.deepEqual(scripts(html), [
+      '<script type="application/json" id="settings-data">',
+      '<script type="module" src="/assets/settings.js">',
+    ]);
+    assert.deepEqual(styles(html), ["/assets/board.css", "/assets/settings.css"]);
+    assert.doesNotMatch(html, /<style\b/);
   });
 
   it("shows a switch per feature in its current state", () => {
