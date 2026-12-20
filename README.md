@@ -17,7 +17,7 @@ scripts/launchd.sh restart     # after pulling changes
 scripts/launchd.sh uninstall
 ```
 
-Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now.
+Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now. Click your avatar to open [Settings](#settings).
 
 ### Token
 
@@ -70,13 +70,44 @@ A tab that was closed catches up on the events it missed when it reopens, as lon
 
 By default you are notified when one of your PRs becomes ready to merge, fails CI or gets changes requested, and when your review is requested. Change this with `notify` in the config.
 
-## Config
+## Settings
 
-Copy `config.example.json` to `config.json` (it is gitignored) or pass another file with `-c`. Without a config the defaults below apply.
+Each person's settings live in their own `config.json` (gitignored), or in the file passed with `-c`. Without one, the defaults below apply. There are three ways to change it, and all of them check the values before saving:
+
+- **The settings page.** Click your avatar in the header, or open `http://localhost:7878/settings`. It has a switch for each feature, a table of lanes (each with its own on/off switch), card options, the notification grid and the GitHub polling options. **Save** (or ⌘S) writes the file and marks any bad field.
+- **An agent or a script.** `pr-view settings` prints the settings, the features and their state, and any keys no setting uses. `pr-view settings set <key>=<value>` and `pr-view settings unset <key>` change them, with `.` for nested keys and `[n]` for lanes:
+
+  ```sh
+  pr-view settings set features.teamQueue=false 'lanes[0].enabled=false' pollSeconds=120
+  pr-view settings set 'hideLabels=["agent","wip"]'
+  pr-view settings unset features.jira
+  ```
+
+  Values are read as JSON when they parse, otherwise as text. The same works over HTTP with `GET` and `PUT /api/settings` (see [API](#api)).
+- **Editing the file.** The server watches it and applies changes within a moment. If the new file is not valid, the server logs why and keeps the previous settings.
+
+Saving writes a temporary file and renames it over `config.json`, so a crash can't leave a half-written file. Keys that no setting uses are kept as they are.
+
+When the settings change, open boards reload. Changes to the team queue, `extraQualifiers` or `fullRefreshMinutes` also refetch everything from GitHub.
+
+### Features
+
+Parts of the board beyond the basics can be turned off under `features`. Turn one off with `pr-view settings set features.<key>=false`. The lanes, columns, cards and refresh are always on.
+
+| Key             | Default | What it does                                                        |
+|-----------------|---------|---------------------------------------------------------------------|
+| `teamQueue`     | on      | The Team queue. Off also skips its GitHub search                    |
+| `addPr`         | on      | The Add PR box. Off also refuses `POST /api/review-request`         |
+| `notifications` | on      | The 🔕/🔔 button, and sending notifications to open tabs            |
+| `jira`          | on      | Jira keys on cards                                                  |
+
+A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
+
+## Config
 
 | Key              | Meaning                                                        |
 |------------------|----------------------------------------------------------------|
-| `lanes`          | `{ name, color?, branch?, label?, base? }`, first match wins  |
+| `lanes`          | `{ name, color?, branch?, label?, base?, enabled? }`, first match wins |
 | `defaultLane`    | Lane for PRs that match nothing                                |
 | `hideLabels`     | Label names to leave off cards                                 |
 | `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
@@ -84,6 +115,7 @@ Copy `config.example.json` to `config.json` (it is gitignored) or pass another f
 | `pollSeconds`    | How often the server polls GitHub                              |
 | `fullRefreshMinutes` | How often all PR details are refetched (default 10)        |
 | `notify`         | `{ mine?: kinds[], reviewing?: kinds[], team?: kinds[] }`      |
+| `features`       | `{ <key>: true \| false }`, see [Features](#features)           |
 
 Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`, `review`, `comment`, `review_requested`, `removed`.
 
@@ -100,6 +132,10 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/events`              | Changes seen between polls, oldest first             |
 | `GET /api/wait`                | Blocks until a PR condition is met or can't be       |
 | `POST /api/review-request`     | `{ "pr": "<url or owner/repo#n>" }` requests my review |
+| `GET /api/settings`            | Settings, features with their state, unknown keys    |
+| `PUT /api/settings`            | Replaces the settings with the JSON body             |
+
+A `PUT /api/settings` with bad values gets a 400 with `errors`: a list of `{ path, message }`, such as `{ "path": "lanes[0].name", "message": "is required" }`. Nothing is saved.
 
 `/api/pr` options:
 
@@ -110,7 +146,7 @@ JSON routes for scripts and agents, on the same port:
 
 It works for any PR you can read, not only the ones on the board.
 
-`POST` routes only accept `application/json` bodies. Browsers have to ask the server before a page from another site can send that, and the server never agrees, so other sites can't call these routes.
+`POST` and `PUT` routes only accept `application/json` bodies. Browsers have to ask the server before a page from another site can send that, and the server never agrees, so other sites can't call these routes.
 
 The server only answers requests sent to `localhost` or `127.0.0.1`, on any port. A site that points its own domain at `127.0.0.1` (DNS rebinding) gets a 403, so it can't read the board, the API or `/events`.
 
@@ -139,6 +175,7 @@ pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
 pr-view add <pr>
+pr-view settings [set <key>=<value>... | unset <key>...]
 ```
 
 `wait` exits with 0 when the condition is met, 1 when it no longer can be, 2 on timeout and 3 on errors. Long waits are split into several requests of up to 4 minutes, because Node's `fetch` gives up when response headers take more than 5 minutes. Set `$PR_VIEW_URL` or `-p` to reach a server on another port.
@@ -148,6 +185,24 @@ pr-view add <pr>
 ```sh
 npm test
 ```
+
+## Adding a feature
+
+Put any new feature that is more than the basic board behind a feature flag, so each person can turn it off in their settings. That includes features that:
+
+- add buttons, panels or columns
+- write to GitHub or anywhere else
+- start processes
+- need extra setup, such as a CLI, a token permission or a local path
+
+Fixes and small changes to how cards look don't need one.
+
+1. Add an entry to `FEATURES` in `src/settings.mjs`: `key`, `label`, a one-line `description` and a `default`. The default is `false` when the feature writes to GitHub, starts processes or needs setup that not everyone has. The settings page and `pr-view settings` list it automatically.
+2. Check `enabled(config, "<key>")` wherever the feature appears: when rendering, in its API routes (refuse with a 403 that names the flag) and in any background work. `enabled` throws on a key that is not in `FEATURES`, so a typo fails at once.
+3. If the feature has its own settings, add their keys to `KNOWN_KEYS` and check them in `validateSettings`. Add fields for them on the settings page (`src/settings-page.mjs`) when people will want to change them by hand.
+4. Add a row to the [Features](#features) table and a test that the feature disappears when it is off.
+
+When the feature is off, it must not show and must not fail. If it is on but something it needs is missing, such as a CLI that is not installed, only the feature's own button should report that.
 
 ## License
 

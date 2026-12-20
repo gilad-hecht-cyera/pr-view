@@ -202,6 +202,21 @@ describe("buildModel", () => {
     assert.deepEqual(model.team.map((c) => c.pr.number), [teamOnly.number]);
     assert.deepEqual(model.laneNames, ["My PRs", "auto-improve"]);
   });
+
+  it("sends PRs of a lane that is off to the default lane", () => {
+    const auto = pr({ author: user(ME), headRefName: "me/auto-improve/ABC-2/x" });
+    const model = buildModel(
+      { viewer, results: { mine: [auto] } },
+      { lanes: [{ name: "auto-improve", branch: "/auto-improve/", enabled: false }] },
+    );
+    assert.equal(model.mine[0].lane, "My PRs");
+    assert.deepEqual(model.laneNames, ["My PRs"]);
+  });
+
+  it("leaves the team queue empty when the feature is off", () => {
+    const model = buildModel({ viewer, results: { team: [pr()] } }, { features: { teamQueue: false } });
+    assert.deepEqual(model.team, []);
+  });
 });
 
 describe("render", () => {

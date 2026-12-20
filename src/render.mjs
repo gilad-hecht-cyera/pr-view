@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { relativeTime } from "./model.mjs";
+import { enabled } from "./settings.mjs";
 
-const esc = (s) =>
+export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const MINE_COLUMNS = [
@@ -25,6 +26,10 @@ const STATE_LABEL = {
 };
 
 const LANE_COLORS = ["#c792ea", "#f78c6c", "#82aaff", "#ffcb6b", "#c3e88d", "#89ddff"];
+
+export function laneColor(config, name, i) {
+  return config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
+}
 
 export function tabName(pr) {
   return `pr:${pr.repository.nameWithOwner}#${pr.number}`;
@@ -64,7 +69,7 @@ function avatarMini(viewer) {
 }
 
 function jiraChip(key, config) {
-  if (!key) return "";
+  if (!key || !enabled(config, "jira")) return "";
   const link = config.jiraBaseUrl
     ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="jira:${esc(key)}" title="Open in Jira">↗</a>`
     : "";
@@ -156,10 +161,9 @@ export function favicon(pending = 0) {
 export function render(model, config = {}, { generatedAt = new Date(), version = "" } = {}) {
   const { viewer } = model;
   const ctx = { config, viewer };
-  const laneColor = (name, i) => config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
 
   const lanes = model.laneNames
-    .map((name, i) => ({ name, color: laneColor(name, i), cards: model.mine.filter((c) => c.lane === name) }))
+    .map((name, i) => ({ name, color: laneColor(config, name, i), cards: model.mine.filter((c) => c.lane === name) }))
     .filter((l) => l.cards.length)
     .map(
       (l) => `<div class="lane" style="--lane:${l.color}">
@@ -193,16 +197,13 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </head>
 <body data-version="${esc(version)}">
 <header class="masthead">
-  <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
+  <a class="me-link" href="/settings" title="Settings and features"><img class="me" src="${esc(viewer.avatarUrl)}" alt="Settings" referrerpolicy="no-referrer"><span class="me-gear" aria-hidden="true">⚙</span></a>
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button></p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button>${enabled(config, "notifications") ? `<button id="notify" class="refresh bell" type="button" hidden>🔕</button>` : ""}</p>
   </div>
   <span class="spacer"></span>
-  <form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
-    <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>
-    <button type="submit">Add</button>
-  </form>
+  ${enabled(config, "addPr") ? ADD_PR_FORM : ""}
   <div class="stats">${stats}</div>
 </header>
 
@@ -241,6 +242,11 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </html>
 `;
 }
+
+const ADD_PR_FORM = `<form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
+    <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>
+    <button type="submit">Add</button>
+  </form>`;
 
 const CLIENT_JS = `
 const status = document.getElementById("status");
@@ -310,7 +316,7 @@ function writeSeen(seen) {
 const muted = () => localStorage.getItem(MUTE_KEY) === "1";
 
 function paintBell() {
-  if (!("Notification" in window)) return;
+  if (!bell || !("Notification" in window)) return;
   const p = Notification.permission;
   const on = p === "granted" && !muted();
   bell.hidden = false;
@@ -355,6 +361,7 @@ function connect() {
   const es = new EventSource("/events" + (seen ? "?boot=" + seen.boot + "&since=" + seen.id : ""));
   es.addEventListener("hello", (e) => onHello(JSON.parse(e.data)));
   es.addEventListener("notify", (e) => onNotify(JSON.parse(e.data)));
+  es.addEventListener("settings", () => location.reload());
   es.addEventListener("state", (e) => {
     const s = JSON.parse(e.data);
     live = { refreshing: s.refreshing, error: s.error, connected: true };
@@ -438,8 +445,8 @@ document.addEventListener("click", async (e) => {
 });
 
 button.addEventListener("click", refreshNow);
-bell.addEventListener("click", toggleBell);
-addForm.addEventListener("submit", addPr);
+bell?.addEventListener("click", toggleBell);
+addForm?.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
 });
@@ -450,18 +457,22 @@ connect();
 paint();
 `;
 
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'none'",
-  `script-src 'sha256-${createHash("sha256").update(CLIENT_JS).digest("base64")}'`,
-  "style-src 'unsafe-inline'",
-  "img-src https: data:",
-  "connect-src 'self'",
-  "form-action 'self'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
+export function contentSecurityPolicy(script) {
+  return [
+    "default-src 'none'",
+    `script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`,
+    "style-src 'unsafe-inline'",
+    "img-src https: data:",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
-const CSS = `
+export const CONTENT_SECURITY_POLICY = contentSecurityPolicy(CLIENT_JS);
+
+export const CSS = `
 :root {
   color-scheme: dark light;
   --bg: #0f0e15;
@@ -568,6 +579,15 @@ a { color: inherit; text-decoration: none; }
 .bell { margin-left: 4px; font-size: 11px; filter: grayscale(1); opacity: .6; }
 .bell.on { filter: none; opacity: 1; }
 .bell:hover { transform: none; }
+.me-link { position: relative; display: block; flex: none; border-radius: 50%; }
+.me-link .me { display: block; transition: transform .15s, box-shadow .15s; }
+.me-link:hover .me, .me-link:focus-visible .me { transform: scale(1.06); box-shadow: 0 0 0 2px var(--violet), 0 0 30px color-mix(in srgb, var(--violet) 75%, transparent); }
+.me-gear {
+  position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 50%; font-size: 11px; line-height: 1; color: var(--text); background: var(--card);
+  border: 1px solid var(--line); opacity: 0; transform: scale(.7); transition: opacity .15s, transform .15s;
+}
+.me-link:hover .me-gear, .me-link:focus-visible .me-gear { opacity: 1; transform: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
 .stats { display: flex; gap: 10px; flex-wrap: wrap; }
