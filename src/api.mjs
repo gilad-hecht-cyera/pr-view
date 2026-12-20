@@ -9,12 +9,33 @@ export class HttpError extends Error {
   }
 }
 
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i;
+const TRUSTED_FETCH_SITES = new Set(["same-origin", "none"]);
+const DOT_SEGMENT = /^\.\.?$/;
+
+export function isLocalHost(host) {
+  return LOCAL_HOST.test(host ?? "");
+}
+
+export function isAllowedRequest(method, headers) {
+  const site = headers["sec-fetch-site"];
+  if (!site || TRUSTED_FETCH_SITES.has(site)) return true;
+  return method === "GET" && headers["sec-fetch-mode"] === "navigate" && headers["sec-fetch-dest"] === "document";
+}
+
+export function refusalReason({ method, headers }) {
+  if (!isLocalHost(headers.host)) return "Reach pr-view at localhost or 127.0.0.1";
+  if (!isAllowedRequest(method, headers)) return "pr-view does not answer requests from other sites";
+  return null;
+}
+
 export function parsePrRef(input) {
   const s = String(input ?? "").trim();
   const m =
     s.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/) ?? s.match(/^([\w.-]+)\/([\w.-]+)(?:#|\/pull\/|\/)(\d+)$/);
   if (!m) return null;
   const [, owner, repo, n] = m;
+  if (DOT_SEGMENT.test(owner) || DOT_SEGMENT.test(repo)) return null;
   return { owner, repo, number: Number(n), key: `${owner}/${repo}#${n}` };
 }
 

@@ -1,8 +1,47 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDashboardFetcher, DETAILS_QUERY, requestReview } from "../src/github.mjs";
+import { createDashboardFetcher, DETAILS_QUERY, requestReview, resolveToken } from "../src/github.mjs";
 
 const reply = (status, body) => async (url, init) => ({ ok: status < 400, status, json: async () => body, url, init });
+
+describe("resolveToken", () => {
+  const commands = (outputs) => {
+    const calls = [];
+    const run = (command, args) => {
+      calls.push([command, ...args].join(" "));
+      if (outputs[command] instanceof Error) throw outputs[command];
+      return outputs[command] ?? "";
+    };
+    return { calls, run };
+  };
+  const keychain = "security find-generic-password -s pr-view -w";
+
+  it("prefers GITHUB_TOKEN, then GH_TOKEN, without running anything", () => {
+    const { calls, run } = commands({});
+    assert.equal(resolveToken({ env: { GITHUB_TOKEN: "env1", GH_TOKEN: "env2" }, run }), "env1");
+    assert.equal(resolveToken({ env: { GH_TOKEN: "env2" }, run }), "env2");
+    assert.deepEqual(calls, []);
+  });
+
+  it("reads the pr-view Keychain item before falling back to gh", () => {
+    const { calls, run } = commands({ security: "narrow\n", gh: "broad\n" });
+    assert.equal(resolveToken({ env: {}, run }), "narrow");
+    assert.deepEqual(calls, [keychain]);
+  });
+
+  it("uses gh when the Keychain item is missing or the security tool does not exist", () => {
+    for (const missing of [new Error("exit 44"), Object.assign(new Error("spawn security ENOENT"), { code: "ENOENT" }), ""]) {
+      const { calls, run } = commands({ security: missing, gh: "broad\n" });
+      assert.equal(resolveToken({ env: {}, run }), "broad");
+      assert.deepEqual(calls, [keychain, "gh auth token"]);
+    }
+  });
+
+  it("explains every source when none has a token", () => {
+    const { run } = commands({ security: new Error("exit 44"), gh: new Error("not logged in") });
+    assert.throws(() => resolveToken({ env: {}, run }), /GITHUB_TOKEN.*pr-view.*gh auth login/);
+  });
+});
 
 describe("requestReview", () => {
   const ref = { token: "tok", owner: "o", repo: "r", number: 5, login: "me" };
