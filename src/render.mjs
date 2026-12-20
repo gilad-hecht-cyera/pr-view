@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
+import { DEFAULT_DEFER_DAYS, deferPresets } from "./defer.mjs";
 import { prKey } from "./events.mjs";
-import { relativeTime } from "./model.mjs";
+import { relativeTime, timeUntil } from "./model.mjs";
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -97,7 +98,36 @@ const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labell
   <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-send" class="primary">Send</button></footer>
 </dialog>`;
 
-function card(c, { config, viewer, kind }) {
+const TIMER_ICON = `<svg class="timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9.5" r="5.25"/><path d="M8 9.5V6.75M6.25 1.75h3.5M8 1.75v2.5M12.4 4.6l1.1-1.1"/></svg>`;
+
+function deferButton(pr) {
+  return `<button type="button" class="defer-go" data-defer-pr="${esc(prKey(pr))}" title="Defer" aria-label="Defer" aria-haspopup="menu">${TIMER_ICON}</button>`;
+}
+
+function undeferButton(pr) {
+  return `<button type="button" class="defer-go" data-undefer-pr="${esc(prKey(pr))}" title="Bring back now" aria-label="Bring back now">↩</button>`;
+}
+
+function backIn(until, now) {
+  const at = new Date(until).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return `<span class="back-in" title="Back on the board ${esc(at)}">${TIMER_ICON} back in ${esc(timeUntil(until, now))}</span>`;
+}
+
+function dayLabel(days) {
+  if (days % 7 === 0) return days === 7 ? "1 week" : `${days / 7} weeks`;
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+function deferMenu(config) {
+  const fallback = config.deferDays ?? DEFAULT_DEFER_DAYS;
+  const choices = deferPresets(fallback).map(
+    (days) =>
+      `<button type="button" role="menuitem" data-defer-days="${days}"${days === fallback ? ' class="default"' : ""}>${esc(dayLabel(days))}</button>`,
+  );
+  return `<div id="defer-menu" class="defer-menu" role="menu" aria-label="Defer for" hidden><span>Defer for</span>${choices.join("")}</div>`;
+}
+
+function card(c, { config, viewer, kind, until, now }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
   const labels = (pr.labels?.nodes ?? [])
@@ -113,6 +143,7 @@ function card(c, { config, viewer, kind }) {
     ? `<span class="ci ci-${c.ci}" title="CI ${c.ci === "pass" ? "passing" : c.ci === "fail" ? "failing" : "running"}"></span>`
     : "";
   const meta = [
+    until ? backIn(until, now) : "",
     `<span class="diff"><b class="add">+${pr.additions}</b><b class="del">−${pr.deletions}</b></span>`,
     `<span>${esc(relativeTime(pr.updatedAt))}</span>`,
     c.unresolved ? `<span class="threads" title="Unresolved review threads">● ${c.unresolved} open</span>` : "",
@@ -131,6 +162,7 @@ function card(c, { config, viewer, kind }) {
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
     ${kind === "mine" && needsAgent(c) ? agentButton(pr) : ""}
+    ${until ? undeferButton(pr) : deferButton(pr)}
   </div>
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
@@ -172,6 +204,15 @@ function teamRow(c, ctx) {
 </li>`;
 }
 
+function deferredGroup(deferred, ctx) {
+  if (!deferred.length) return "";
+  const cards = deferred.map(({ card: c, kind, until }) => card(c, { ...ctx, kind, until }));
+  return `<details class="group deferred" data-wake="${esc(deferred[0].until)}">
+    <summary><h2 class="group-title">Deferred <span>${deferred.length}</span></h2><span class="hint">Back on the board when their time is up</span></summary>
+    <div class="deferred-cards">${cards.join("\n")}</div>
+  </details>`;
+}
+
 export function favicon(pending = 0) {
   const badge =
     pending > 0
@@ -180,9 +221,11 @@ export function favicon(pending = 0) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8adff"/><stop offset="1" stop-color="#82aaff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><g fill="none" stroke="#16141f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><path d="M18 24v16"/><path d="M46 40V28a8 8 0 0 0-8-8h-6"/><path d="M37 14l-6 6 6 6"/></g>${badge}</svg>`;
 }
 
-export function render(model, config = {}, { generatedAt = new Date(), version = "" } = {}) {
+export function render(model, config = {}, { generatedAt = new Date(), version = "", now = Date.now() } = {}) {
   const { viewer } = model;
-  const ctx = { config, viewer };
+  const deferred = model.deferred ?? [];
+  const ctx = { config, viewer, now };
+  const noMine = deferred.some((d) => d.kind === "mine") ? "All your open PRs are deferred." : "No open PRs. Go write some code.";
   const laneColor = (name, i) => config.lanes?.find((l) => l.name === name)?.color ?? LANE_COLORS[i % LANE_COLORS.length];
 
   const lanes = model.laneNames
@@ -236,7 +279,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 <main>
   <section class="group">
     <h2 class="group-title">Mine <span>${model.mine.length}</span></h2>
-    ${lanes || `<div class="empty big">No open PRs. Go write some code.</div>`}
+    ${lanes || `<div class="empty big">${noMine}</div>`}
   </section>
 
   <section class="group">
@@ -245,6 +288,8 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
       ${board(REVIEW_COLUMNS, model.reviewing, { ...ctx, kind: "review" }, "review")}
     </div>
   </section>
+
+  ${deferredGroup(deferred, ctx)}
 
   ${
     model.team.length
@@ -257,6 +302,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </main>
 
 ${AGENT_DIALOG}
+${deferMenu(config)}
 
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
@@ -264,7 +310,7 @@ ${AGENT_DIALOG}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · ✦ sends the PR's issues to an agent · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ✦ sends the PR's issues to an agent · ${TIMER_ICON} defers it · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>
@@ -277,6 +323,7 @@ const label = status.querySelector("span");
 const button = document.getElementById("refresh");
 const bell = document.getElementById("notify");
 const TEAM_KEY = "pr-view:team-open";
+const DEFERRED_KEY = "pr-view:deferred-open";
 const MUTE_KEY = "pr-view:muted";
 const SEEN_KEY = "pr-view:seen";
 let fetchedAt = status.dataset.at;
@@ -301,11 +348,16 @@ function paint() {
   button.disabled = live.refreshing;
 }
 
-function restoreTeam() {
-  const team = document.querySelector("details.team");
-  if (!team) return;
-  team.open = localStorage.getItem(TEAM_KEY) === "1";
-  team.addEventListener("toggle", () => localStorage.setItem(TEAM_KEY, team.open ? "1" : "0"));
+function restoreOpen(selector, key) {
+  const group = document.querySelector(selector);
+  if (!group) return;
+  group.open = localStorage.getItem(key) === "1";
+  group.addEventListener("toggle", () => localStorage.setItem(key, group.open ? "1" : "0"));
+}
+
+function restoreGroups() {
+  restoreOpen("details.team", TEAM_KEY);
+  restoreOpen("details.deferred", DEFERRED_KEY);
 }
 
 async function swap() {
@@ -318,7 +370,8 @@ async function swap() {
     document.title = next.title;
     document.querySelector("link[rel=icon]").href = next.querySelector("link[rel=icon]").href;
     document.body.dataset.version = next.body.dataset.version;
-    restoreTeam();
+    restoreGroups();
+    scheduleWake();
     paintAgent();
   };
   if (document.startViewTransition) document.startViewTransition(apply);
@@ -561,6 +614,75 @@ agentText.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendAgent();
 });
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const deferMenu = document.getElementById("defer-menu");
+let deferPr = null;
+let wakeTimer = null;
+
+function scheduleWake() {
+  clearTimeout(wakeTimer);
+  const wake = document.querySelector("details.deferred")?.dataset.wake;
+  if (!wake) return;
+  const ms = Math.max(0, new Date(wake).getTime() - Date.now()) + 1000;
+  wakeTimer = setTimeout(swap, Math.min(ms, MAX_TIMER_MS));
+}
+
+async function postJson(path, payload) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
+  return body;
+}
+
+function openDeferMenu(trigger) {
+  deferPr = trigger.dataset.deferPr;
+  deferMenu.hidden = false;
+  const box = trigger.getBoundingClientRect();
+  deferMenu.style.top = window.scrollY + box.bottom + 6 + "px";
+  deferMenu.style.left = Math.max(8, window.scrollX + box.right - deferMenu.offsetWidth) + "px";
+  deferMenu.querySelector(".default").focus();
+}
+
+function closeDeferMenu() {
+  deferMenu.hidden = true;
+  deferPr = null;
+}
+
+async function changeDeferral(path, payload, done) {
+  try {
+    const body = await postJson(path, payload);
+    await swap();
+    showToast(body.key, { prefix: done, ms: 2500 });
+  } catch (err) {
+    showToast(err.message, { prefix: "Could not update: ", error: true, ms: 5000 });
+  }
+}
+
+function deferFor(choice) {
+  const pr = deferPr;
+  closeDeferMenu();
+  changeDeferral("/api/defer", { pr, days: Number(choice.dataset.deferDays) }, "Deferred for " + choice.textContent + ": ");
+}
+
+document.addEventListener("click", (e) => {
+  const open = e.target.closest("[data-defer-pr]");
+  const choice = e.target.closest("[data-defer-days]");
+  const back = e.target.closest("[data-undefer-pr]");
+  if (!open && !choice && !back) {
+    if (!deferMenu.contains(e.target)) closeDeferMenu();
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  if (open) openDeferMenu(open);
+  else if (choice) deferFor(choice);
+  else changeDeferral("/api/undefer", { pr: back.dataset.undeferPr }, "Back on the board: ");
+});
+
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-copy]");
   if (!el) return;
@@ -577,10 +699,12 @@ bell.addEventListener("click", toggleBell);
 addForm.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+  if (e.key === "Escape" && !deferMenu.hidden) closeDeferMenu();
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && !agentDialog.open) refreshNow();
 });
 setInterval(paint, 5000);
-restoreTeam();
+restoreGroups();
+scheduleWake();
 paintBell();
 paintAgent();
 connect();
@@ -865,11 +989,15 @@ main { padding: 8px 32px 40px; display: grid; gap: 28px; }
   background: color-mix(in srgb, var(--lc) 16%, transparent);
 }
 
-details.team summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 12px; }
-details.team summary::-webkit-details-marker { display: none; }
-details.team summary .group-title::before { content: "▸"; transition: transform .15s; display: inline-block; }
-details.team[open] summary .group-title::before { transform: rotate(90deg); }
-details.team .hint { color: var(--faint); font-size: 12px; }
+details.group summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 12px; }
+details.group summary::-webkit-details-marker { display: none; }
+details.group summary .group-title::before { content: "▸"; transition: transform .15s; display: inline-block; }
+details.group[open] summary .group-title::before { transform: rotate(90deg); }
+details.group .hint { color: var(--faint); font-size: 12px; }
+.deferred-cards { --tone: var(--faint); display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
+.deferred .card { filter: grayscale(1); opacity: .5; }
+.deferred .card:hover, .deferred .card:focus-within { filter: none; opacity: 1; }
+.back-in { color: var(--faint); }
 .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .row {
   display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 10px;
@@ -890,14 +1018,26 @@ details.team .hint { color: var(--faint); font-size: 12px; }
   color: var(--faint); font-size: 12px; border-top: 1px solid var(--line);
 }
 
-.agent-go {
+.agent-go, .defer-go {
   all: unset; position: relative; z-index: 2; cursor: pointer; display: inline-grid; place-items: center;
   width: 20px; height: 20px; border-radius: 6px; font-size: 12px; color: var(--violet);
-  transition: background .12s, transform .12s;
+  transition: background .12s, color .12s, transform .12s;
 }
 .agent-go:hover, .agent-go:focus-visible { background: color-mix(in srgb, var(--violet) 20%, transparent); transform: scale(1.15); }
-.card:has(.agent-go:hover) { transform: none; box-shadow: none; }
-.card:has(.agent-go:hover) .go { opacity: 0; }
+.defer-go { font-size: 13px; color: var(--faint); }
+.timer { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; vertical-align: -2px; }
+.defer-go:hover, .defer-go:focus-visible { color: var(--text); background: color-mix(in srgb, var(--faint) 22%, transparent); transform: scale(1.15); }
+.card:has(.agent-go:hover, .defer-go:hover) { transform: none; box-shadow: none; }
+.card:has(.agent-go:hover, .defer-go:hover) .go { opacity: 0; }
+.defer-menu {
+  position: absolute; z-index: 20; display: grid; gap: 2px; min-width: 130px; padding: 6px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px #0008;
+}
+.defer-menu[hidden] { display: none; }
+.defer-menu span { padding: 2px 10px 4px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
+.defer-menu button { all: unset; cursor: pointer; padding: 5px 10px; border-radius: 8px; font: 13px var(--sans); color: var(--text); }
+.defer-menu button:hover, .defer-menu button:focus-visible { background: color-mix(in srgb, var(--violet) 18%, transparent); }
+.defer-menu button.default { font-weight: 700; }
 .agent-pick {
   display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; padding: 1px 2px 1px 7px; vertical-align: 1px;
   border: 1px solid var(--line); border-radius: 999px; color: var(--violet); font-size: 11px;

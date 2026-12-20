@@ -1,4 +1,5 @@
 import { AGENT_NAMES } from "./agent.mjs";
+import { DEFAULT_DEFER_DAYS, isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { prKey } from "./events.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
@@ -78,14 +79,18 @@ export function cardJson(card, role) {
   return { ...core(card, role), column: card.column ?? null, ...(card.lane ? { lane: card.lane } : {}) };
 }
 
-export function boardJson(model, meta = {}) {
+export function boardJson(model, meta = {}, deferredUntil = () => null) {
+  const entry = (card, role) => {
+    const until = deferredUntil(prKey(card.pr));
+    return { ...cardJson(card, role), ...(until ? { deferredUntil: until } : {}) };
+  };
   return {
     ...meta,
     viewer: model.viewer.login,
     prs: [
-      ...model.mine.map((c) => cardJson(c, "mine")),
-      ...model.reviewing.map((c) => cardJson(c, "reviewing")),
-      ...model.team.map((c) => cardJson(c, "team")),
+      ...model.mine.map((c) => entry(c, "mine")),
+      ...model.reviewing.map((c) => entry(c, "reviewing")),
+      ...model.team.map((c) => entry(c, "team")),
     ],
   };
 }
@@ -251,6 +256,15 @@ function agentSessionRequest(body) {
   return { ref, agent: body.agent, prompt };
 }
 
+function deferRequest(body, defaultDays) {
+  const ref = requirePr(body.pr);
+  const days = body.days ?? defaultDays;
+  if (!isDeferDays(days)) throw new HttpError(400, `Bad days: ${days} (a number above 0 and at most ${MAX_DEFER_DAYS})`);
+  return { ref, days };
+}
+
+const NO_DEFERRALS = { until: () => null };
+
 export function createApi({
   store,
   events,
@@ -260,6 +274,8 @@ export function createApi({
   requestReview,
   agentPrompt,
   launchAgent,
+  deferrals = NO_DEFERRALS,
+  deferDays = DEFAULT_DEFER_DAYS,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -272,7 +288,7 @@ export function createApi({
       path: /^\/api\/prs$/,
       async run() {
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
-        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor });
+        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferrals.until);
       },
     },
     {
@@ -346,6 +362,22 @@ export function createApi({
         const session = agentSessionRequest(await readJson(req, MAX_AGENT_SESSION_BODY));
         await launchAgent(session);
         return { key: session.ref.key, agent: session.agent };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/defer$/,
+      async run(_url, _match, req) {
+        const { ref, days } = deferRequest(await readJson(req), deferDays);
+        return { key: ref.key, until: await deferrals.defer(ref.key, days) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/undefer$/,
+      async run(_url, _match, req) {
+        const ref = requirePr((await readJson(req)).pr);
+        return { key: ref.key, wasDeferred: await deferrals.undefer(ref.key) };
       },
     },
   ];

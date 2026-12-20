@@ -174,6 +174,12 @@ describe("notifications", () => {
     assert.equal(shouldNotify(ev("ready"), {}), false);
   });
 
+  it("stays quiet about deferred PRs", () => {
+    const deferredUntil = (key) => (key === "o/r#7" ? "2026-12-23T00:00:00.000Z" : null);
+    assert.equal(shouldNotify(ev("ready"), DEFAULT_NOTIFY, deferredUntil), false);
+    assert.equal(shouldNotify({ ...ev("ready"), pr: { ...ref, key: "o/r#8" } }, DEFAULT_NOTIFY, deferredUntil), true);
+  });
+
   it("describes events for a notification", () => {
     assert.deepEqual(describeEvent(ev("ready")), { title: "Ready to merge", body: "o/r#7 [ABC-1] Fix it" });
     assert.equal(describeEvent(ev("comment", "mine", { author: "baz", count: 3 })).title, "3 new comments by baz");

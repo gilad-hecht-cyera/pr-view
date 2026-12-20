@@ -163,8 +163,8 @@ export const DEFAULT_NOTIFY = {
   reviewing: ["review_requested"],
 };
 
-export function shouldNotify(event, notify = DEFAULT_NOTIFY) {
-  return Boolean(notify[event.pr.role]?.includes(event.kind));
+export function shouldNotify(event, notify = DEFAULT_NOTIFY, deferredUntil = () => null) {
+  return Boolean(notify[event.pr.role]?.includes(event.kind)) && !deferredUntil(event.pr.key);
 }
 
 const REVIEW_VERB = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed" };

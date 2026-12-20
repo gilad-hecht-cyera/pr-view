@@ -432,4 +432,42 @@ describe("createApi", () => {
       api.close();
     }
   });
+
+  it("defers a PR and brings it back through JSON POSTs", async () => {
+    const calls = [];
+    const deferrals = {
+      until: () => null,
+      defer: async (key, days) => (calls.push(["defer", key, days]), "2026-12-23T00:00:00.000Z"),
+      undefer: async (key) => (calls.push(["undefer", key]), true),
+    };
+    const api = await serve(deps({ deferrals, deferDays: 3 }));
+    const post = (path, body, type = "application/json") =>
+      api.get(path, { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) });
+    try {
+      assert.deepEqual(await post("/api/defer", { pr: "o/r#1" }), { status: 200, body: { key: "o/r#1", until: "2026-12-23T00:00:00.000Z" } });
+      assert.equal((await post("/api/defer", { pr: "o/r#2", days: 14 })).status, 200);
+      for (const days of [0, -1, 91, "3", "soon"]) assert.equal((await post("/api/defer", { pr: "o/r#1", days })).status, 400, String(days));
+      assert.equal((await post("/api/defer", { pr: "nope" })).status, 400);
+      assert.equal((await post("/api/defer", { pr: "o/r#1" }, "text/plain")).status, 415);
+      const back = await post("/api/undefer", { pr: "https://github.com/o/r/pull/1" });
+      assert.deepEqual(back, { status: 200, body: { key: "o/r#1", wasDeferred: true } });
+      assert.deepEqual(calls, [["defer", "o/r#1", 3], ["defer", "o/r#2", 14], ["undefer", "o/r#1"]]);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("marks deferred PRs on the board", async () => {
+    const key = `o/r#${model.mine[0].pr.number}`;
+    const until = (k) => (k === key ? "2026-12-23T00:00:00.000Z" : null);
+    const deferredApi = await serve(deps({ deferrals: { until } }));
+    const plainApi = await serve(deps());
+    try {
+      assert.equal((await deferredApi.get("/api/prs")).body.prs[0].deferredUntil, "2026-12-23T00:00:00.000Z");
+      assert.equal("deferredUntil" in (await plainApi.get("/api/prs")).body.prs[0], false);
+    } finally {
+      deferredApi.close();
+      plainApi.close();
+    }
+  });
 });
