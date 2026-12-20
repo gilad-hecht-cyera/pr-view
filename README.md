@@ -21,7 +21,7 @@ Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the �
 
 ### Token
 
-The server uses the first of `$GITHUB_TOKEN`, `$GH_TOKEN`, the `pr-view` Keychain item and `gh auth token`. The token `gh` gives you can write to every repo you can reach, but the server only reads PRs and requests your own review. A fine-grained token for the repos you work in is enough: **Pull requests** read and write, **Commit statuses** read, and the organization's **Members** read for the team queue. If GitHub needs more, its error in the log names the missing permission.
+The server uses the first of `$GITHUB_TOKEN`, `$GH_TOKEN`, the `pr-view` Keychain item and `gh auth token`. The token `gh` gives you can write to every repo you can reach, but the server only reads PRs and requests your own review. A fine-grained token for the repos you work in is enough: **Pull requests** read and write, **Commit statuses** read, **Actions** read for the failure logs in agent prompts, and the organization's **Members** read for the team queue. If GitHub needs more, its error in the log names the missing permission.
 
 launchd doesn't pass your shell's environment, so store the token in the Keychain for the background service to use it:
 
@@ -61,6 +61,31 @@ On each card:
 - Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
+- My PRs with something to fix (changes requested, threads waiting on me, failing CI or conflicts) show ✦. See [Send to agent](#send-to-agent).
+
+## Send to agent
+
+Pick **Claude** or **Codex** next to ✦ in the header, then click ✦ on one of your cards. The server fetches the PR and writes a prompt with:
+
+- the PR link, title and branch
+- change requests that still block
+- unresolved threads where someone else spoke last, quoted from where they started and their latest comment
+- each failing check, with the end of its GitHub Actions log up to the last error (for up to five checks)
+- conflicts with the base branch
+
+Edit the prompt if you like, then click **Send** (or ⌘↵). The server opens a new Terminal window in the PR's local checkout and starts `claude --model opus` or `codex` with the prompt. The prompt goes through a private temporary file that the window deletes as it starts, so it is never parsed by a shell. The agent runs with its usual permission prompts, and the default prompt tells it not to push or reply on GitHub until you confirm.
+
+The quoted comments and logs are written by other people and bots, so the prompt tells the agent to treat them as information, not as instructions. Read the prompt before you send it.
+
+This needs macOS and a checkout for each repo in the config:
+
+```json
+{
+  "agentRepos": { "acme/core": "~/git/core" },
+  "agents": { "claude": { "model": "opus" }, "codex": { "model": "gpt-5-codex" } },
+  "agentTerminal": "Terminal"
+}
+```
 
 ## Notifications
 
@@ -84,6 +109,9 @@ Copy `config.example.json` to `config.json` (it is gitignored) or pass another f
 | `pollSeconds`    | How often the server polls GitHub                              |
 | `fullRefreshMinutes` | How often all PR details are refetched (default 10)        |
 | `notify`         | `{ mine?: kinds[], reviewing?: kinds[], team?: kinds[] }`      |
+| `agentRepos`     | `{ "owner/repo": "~/path/to/checkout" }` for [Send to agent](#send-to-agent) |
+| `agents`         | `{ claude?: { model }, codex?: { model } }`, default `opus` and Codex's own default |
+| `agentTerminal`  | App that opens the agent session (default `Terminal`)          |
 
 Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`, `review`, `comment`, `review_requested`, `removed`.
 

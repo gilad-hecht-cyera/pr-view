@@ -384,4 +384,52 @@ describe("createApi", () => {
       api.close();
     }
   });
+
+  it("builds an agent prompt from the PR's live detail", async () => {
+    const live = { viewer, pr: { ...pr({ author: user(ME) }), state: "OPEN", checks: { nodes: [] }, threads: { nodes: [] } } };
+    const seen = [];
+    const api = await serve(
+      deps({
+        fetchPr: async (ref) => (ref.number === 404 ? null : live),
+        agentPrompt: async (detail) => (seen.push(detail.key), `prompt for ${detail.key}`),
+      }),
+    );
+    try {
+      const ok = await api.get(`/api/pr/o/r/${live.pr.number}/agent-prompt`);
+      assert.deepEqual(ok, { status: 200, body: { key: `o/r#${live.pr.number}`, prompt: `prompt for o/r#${live.pr.number}` } });
+      assert.deepEqual(seen, [`o/r#${live.pr.number}`]);
+      assert.equal((await api.get("/api/pr/o/r/404/agent-prompt")).status, 404);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("starts an agent session from a JSON POST with a known agent and a prompt", async () => {
+    const launches = [];
+    const api = await serve(
+      deps({
+        launchAgent: async (session) => {
+          launches.push(session);
+          if (session.ref.repo === "unknown") throw Object.assign(new Error("Add it to agentRepos"), { status: 400 });
+        },
+      }),
+    );
+    const post = (body, type = "application/json") =>
+      api.get("/api/agent-session", { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) });
+    try {
+      const big = "x".repeat(200_000);
+      assert.deepEqual(await post({ pr: "o/r#1", agent: "codex", prompt: `  ${big}  ` }), { status: 200, body: { key: "o/r#1", agent: "codex" } });
+      assert.equal(launches[0].prompt, big);
+      assert.deepEqual(launches[0].ref, { owner: "o", repo: "r", number: 1, key: "o/r#1" });
+      assert.deepEqual(await post({ pr: "o/unknown#1", agent: "claude", prompt: "p" }), { status: 400, body: { error: "Add it to agentRepos" } });
+      assert.equal((await post({ pr: "o/r#1", agent: "gemini", prompt: "p" })).status, 400);
+      assert.equal((await post({ pr: "o/r#1", agent: "claude", prompt: "   " })).status, 400);
+      assert.equal((await post({ pr: "nope", agent: "claude", prompt: "p" })).status, 400);
+      assert.equal((await post({ pr: "o/r#1", agent: "claude", prompt: "p" }, "text/plain")).status, 415);
+      assert.equal((await post({ pr: "o/r#1", agent: "claude", prompt: "x".repeat(300_000) })).status, 413);
+      assert.equal(launches.length, 2);
+    } finally {
+      api.close();
+    }
+  });
 });

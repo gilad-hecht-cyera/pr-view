@@ -245,3 +245,19 @@ export async function requestReview({ token, owner, repo, number, login, fetchIm
   }
   return { url: body.html_url, title: body.title };
 }
+
+export async function fetchJobLog({ token, owner, repo, jobId, fetchImpl = fetch }) {
+  const res = await fetchImpl(`https://api.github.com/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`, {
+    headers: {
+      authorization: `bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "pr-view",
+      "x-github-api-version": "2022-11-28",
+    },
+    redirect: "manual",
+  });
+  const location = res.status === 302 ? res.headers.get("location") : null;
+  const log = location ? await fetchImpl(location) : res;
+  if (!log.ok) throw new GitHubError(log.status, `GitHub API ${log.status} for the log of job ${jobId}`);
+  return log.text();
+}

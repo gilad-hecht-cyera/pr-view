@@ -5,10 +5,11 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { buildAgentPrompt, collectFailures, launchAgentSession, repoDir } from "../src/agent.mjs";
 import { createApi, refusalReason } from "../src/api.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { createDashboardFetcher, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
+import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { createStore } from "../src/store.mjs";
@@ -60,6 +61,25 @@ async function loadConfig(path) {
     if (err.code === "ENOENT") return {};
     throw new Error(`Bad config ${path}: ${err.message}`);
   }
+}
+
+function agentDeps(token, config) {
+  return {
+    agentPrompt: async (detail) => {
+      const [owner, repo] = detail.repo.split("/");
+      const failures = await collectFailures(detail, (jobId) => fetchJobLog({ token, owner, repo, jobId }));
+      return buildAgentPrompt(detail, failures);
+    },
+    launchAgent: ({ ref, agent, prompt }) =>
+      launchAgentSession({
+        agent,
+        prompt,
+        cwd: repoDir(config.agentRepos, `${ref.owner}/${ref.repo}`),
+        model: config.agents?.[agent]?.model,
+        sessionName: `PR ${ref.repo}#${ref.number}`,
+        terminal: config.agentTerminal,
+      }),
+  };
 }
 
 async function serve() {
@@ -141,6 +161,7 @@ async function serve() {
     currentModel,
     fetchPr: (ref) => fetchPr({ token, ...ref }),
     requestReview: (ref) => requestReview({ token, ...ref }),
+    ...agentDeps(token, config),
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();

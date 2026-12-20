@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
+import { prKey } from "./events.mjs";
 import { relativeTime } from "./model.mjs";
 
 const esc = (s) =>
@@ -71,6 +73,30 @@ function jiraChip(key, config) {
   return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
 }
 
+function needsAgent(c) {
+  return c.column === "attention" || c.ci === "fail" || c.pr.mergeable === "CONFLICTING";
+}
+
+function agentButton(pr) {
+  return `<button type="button" class="agent-go" data-agent-pr="${esc(prKey(pr))}" title="Send to agent" aria-label="Send to agent">✦</button>`;
+}
+
+function agentModel(config, agent) {
+  return config.agents?.[agent]?.model ?? DEFAULT_AGENT_MODELS[agent] ?? "Codex default";
+}
+
+function agentSwitch(config) {
+  const choice = (agent, label) =>
+    `<button type="button" data-agent-choice="${agent}" data-model="${esc(agentModel(config, agent))}" title="${esc(agentModel(config, agent))}">${label}</button>`;
+  return `<span class="agent-pick" title="Agent for the ✦ button on your cards">✦${choice("claude", "Claude")}${choice("codex", "Codex")}</span>`;
+}
+
+const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-title">
+  <header><b id="agent-title">Send to agent</b><span id="agent-pr" class="agent-pr"></span><span class="spacer"></span><span id="agent-model" class="agent-model"></span></header>
+  <textarea id="agent-prompt" spellcheck="false" aria-label="Prompt"></textarea>
+  <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-send" class="primary">Send</button></footer>
+</dialog>`;
+
 function card(c, { config, viewer, kind }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
@@ -104,6 +130,7 @@ function card(c, { config, viewer, kind }) {
     <span class="spacer"></span>
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
+    ${kind === "mine" && needsAgent(c) ? agentButton(pr) : ""}
   </div>
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
@@ -196,7 +223,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   <img class="me" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button></p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button><button id="notify" class="refresh bell" type="button" hidden>🔕</button>${agentSwitch(config)}</p>
   </div>
   <span class="spacer"></span>
   <form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
@@ -229,13 +256,15 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   }
 </main>
 
+${AGENT_DIALOG}
+
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
   <span><span class="av av-sm st-changes_requested demo"></span>changes requested</span>
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ✦ sends the PR's issues to an agent · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>
@@ -290,6 +319,7 @@ async function swap() {
     document.querySelector("link[rel=icon]").href = next.querySelector("link[rel=icon]").href;
     document.body.dataset.version = next.body.dataset.version;
     restoreTeam();
+    paintAgent();
   };
   if (document.startViewTransition) document.startViewTransition(apply);
   else apply();
@@ -426,6 +456,111 @@ async function copy(text) {
   }
 }
 
+const AGENT_KEY = "pr-view:agent";
+const AGENT_LABELS = { claude: "Claude", codex: "Codex" };
+const agentDialog = document.getElementById("agent-dialog");
+const agentText = document.getElementById("agent-prompt");
+const agentSend = document.getElementById("agent-send");
+const agentNote = document.getElementById("agent-note");
+const AGENT_HINT = agentNote.textContent;
+let agentPr = null;
+
+const chosenAgent = () => (localStorage.getItem(AGENT_KEY) === "codex" ? "codex" : "claude");
+const agentModelLabel = (agent) => document.querySelector('[data-agent-choice="' + agent + '"]').dataset.model;
+
+function paintAgent() {
+  const agent = chosenAgent();
+  for (const choice of document.querySelectorAll("[data-agent-choice]")) {
+    const on = choice.dataset.agentChoice === agent;
+    choice.classList.toggle("on", on);
+    choice.setAttribute("aria-pressed", String(on));
+  }
+  for (const go of document.querySelectorAll("[data-agent-pr]")) go.title = "Send to " + AGENT_LABELS[agent];
+  document.getElementById("agent-title").textContent = "Send to " + AGENT_LABELS[agent];
+  document.getElementById("agent-model").textContent = agentModelLabel(agent);
+}
+
+function chooseAgent(agent) {
+  localStorage.setItem(AGENT_KEY, agent);
+  paintAgent();
+}
+
+function showAgentPrompt(text, ready) {
+  agentText.value = text;
+  agentText.readOnly = !ready;
+  agentSend.disabled = !ready;
+}
+
+function showAgentNote(text, error = false) {
+  agentNote.textContent = text;
+  agentNote.classList.toggle("error", error);
+}
+
+async function loadAgentPrompt(key) {
+  const res = await fetch("/api/pr/" + key.replace("#", "/") + "/agent-prompt", { cache: "no-store" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
+  return body.prompt;
+}
+
+async function openAgent(key) {
+  agentPr = key;
+  document.getElementById("agent-pr").textContent = key;
+  showAgentNote(AGENT_HINT);
+  showAgentPrompt("Collecting threads, change requests and failing checks…", false);
+  agentDialog.showModal();
+  try {
+    const prompt = await loadAgentPrompt(key);
+    if (agentPr !== key) return;
+    showAgentPrompt(prompt, true);
+    agentText.focus();
+    agentText.setSelectionRange(0, 0);
+    agentText.scrollTop = 0;
+  } catch (err) {
+    if (agentPr === key) showAgentPrompt("Could not build the prompt: " + err.message, false);
+  }
+}
+
+async function startAgentSession(agent) {
+  const res = await fetch("/api/agent-session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pr: agentPr, agent, prompt: agentText.value }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
+}
+
+async function sendAgent() {
+  if (agentSend.disabled) return;
+  const agent = chosenAgent();
+  agentSend.disabled = true;
+  showAgentNote("Opening " + AGENT_LABELS[agent] + "…");
+  try {
+    await startAgentSession(agent);
+    agentDialog.close();
+    showToast(agentPr, { prefix: "Opened " + AGENT_LABELS[agent] + " on ", ms: 3000 });
+  } catch (err) {
+    agentSend.disabled = false;
+    showAgentNote("Could not start: " + err.message, true);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const go = e.target.closest("[data-agent-pr]");
+  const choice = e.target.closest("[data-agent-choice]");
+  if (choice) chooseAgent(choice.dataset.agentChoice);
+  if (!go) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openAgent(go.dataset.agentPr);
+});
+document.getElementById("agent-cancel").addEventListener("click", () => agentDialog.close());
+agentSend.addEventListener("click", sendAgent);
+agentText.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendAgent();
+});
+
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-copy]");
   if (!el) return;
@@ -441,11 +576,13 @@ button.addEventListener("click", refreshNow);
 bell.addEventListener("click", toggleBell);
 addForm.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target instanceof HTMLInputElement)) refreshNow();
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+  if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && !agentDialog.open) refreshNow();
 });
 setInterval(paint, 5000);
 restoreTeam();
 paintBell();
+paintAgent();
 connect();
 paint();
 `;
@@ -752,4 +889,43 @@ details.team .hint { color: var(--faint); font-size: 12px; }
   display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 16px 32px 28px;
   color: var(--faint); font-size: 12px; border-top: 1px solid var(--line);
 }
+
+.agent-go {
+  all: unset; position: relative; z-index: 2; cursor: pointer; display: inline-grid; place-items: center;
+  width: 20px; height: 20px; border-radius: 6px; font-size: 12px; color: var(--violet);
+  transition: background .12s, transform .12s;
+}
+.agent-go:hover, .agent-go:focus-visible { background: color-mix(in srgb, var(--violet) 20%, transparent); transform: scale(1.15); }
+.card:has(.agent-go:hover) { transform: none; box-shadow: none; }
+.card:has(.agent-go:hover) .go { opacity: 0; }
+.agent-pick {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; padding: 1px 2px 1px 7px; vertical-align: 1px;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--violet); font-size: 11px;
+}
+.agent-pick button {
+  all: unset; cursor: pointer; padding: 1px 8px; border-radius: 999px; font: 600 11px var(--sans); color: var(--muted);
+}
+.agent-pick button:hover { color: var(--text); }
+.agent-pick button.on { background: var(--violet); color: var(--bg); }
+.agent-dialog {
+  width: min(820px, 94vw); padding: 0; border: 1px solid var(--line); border-radius: 16px;
+  color: var(--text); background: var(--card); box-shadow: 0 24px 70px #0009;
+}
+.agent-dialog::backdrop { background: #0009; backdrop-filter: blur(3px); }
+.agent-dialog header, .agent-dialog footer { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.agent-dialog header b { font-size: 15px; }
+.agent-pr, .agent-model { font: 12px var(--mono); color: var(--muted); }
+.agent-dialog textarea {
+  display: block; width: 100%; height: min(62vh, 560px); margin: 0; padding: 14px 16px; resize: vertical; outline: none;
+  border: 0; border-block: 1px solid var(--line); font: 12px/1.55 var(--mono); color: var(--text); background: var(--bg2);
+}
+.agent-dialog textarea:read-only { color: var(--muted); }
+.agent-note { font-size: 12px; color: var(--faint); }
+.agent-note.error { color: var(--bad); font-weight: 600; }
+.agent-dialog footer button {
+  padding: 6px 16px; border-radius: 999px; font: 600 13px var(--sans); cursor: pointer;
+  color: var(--muted); background: none; border: 1px solid var(--line);
+}
+.agent-dialog footer button.primary { color: var(--bg); background: var(--violet); border-color: var(--violet); }
+.agent-dialog footer button:disabled { opacity: .45; cursor: default; }
 `;

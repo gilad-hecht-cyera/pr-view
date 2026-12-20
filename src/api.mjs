@@ -1,3 +1,4 @@
+import { AGENT_NAMES } from "./agent.mjs";
 import { prKey } from "./events.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
@@ -211,8 +212,9 @@ function waitOptions(q) {
 }
 
 const MAX_BODY = 16 * 1024;
+const MAX_AGENT_SESSION_BODY = 256 * 1024;
 
-async function readJson(req) {
+async function readJson(req, maxBytes = MAX_BODY) {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(415, "Send the body as application/json");
   }
@@ -220,7 +222,7 @@ async function readJson(req) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, "Body too large");
+    if (size > maxBytes) throw new HttpError(413, "Body too large");
     chunks.push(chunk);
   }
   try {
@@ -241,6 +243,14 @@ function requirePr(input) {
   return ref;
 }
 
+function agentSessionRequest(body) {
+  const ref = requirePr(body.pr);
+  if (!AGENT_NAMES.includes(body.agent)) throw new HttpError(400, `Bad agent: ${body.agent} (one of ${AGENT_NAMES.join(", ")})`);
+  const prompt = String(body.prompt ?? "").trim();
+  if (!prompt) throw new HttpError(400, "The prompt is empty");
+  return { ref, agent: body.agent, prompt };
+}
+
 export function createApi({
   store,
   events,
@@ -248,6 +258,8 @@ export function createApi({
   currentModel,
   fetchPr,
   requestReview,
+  agentPrompt,
+  launchAgent,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -315,6 +327,25 @@ export function createApi({
         const pr = await requestReview({ owner: ref.owner, repo: ref.repo, number: ref.number, login });
         refreshSoon();
         return { key: ref.key, url: pr.url, title: pr.title, reviewer: login };
+      },
+    },
+    {
+      method: "GET",
+      path: /^\/api\/pr\/([\w.-]+)\/([\w.-]+)\/(\d+)\/agent-prompt$/,
+      async run(_url, [, owner, repo, n]) {
+        const raw = await fetchPr({ owner, repo, number: Number(n) });
+        if (!raw) throw new HttpError(404, `No PR ${owner}/${repo}#${n}`);
+        const detail = prDetailJson(raw);
+        return { key: detail.key, prompt: await agentPrompt(detail) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/agent-session$/,
+      async run(_url, _match, req) {
+        const session = agentSessionRequest(await readJson(req, MAX_AGENT_SESSION_BODY));
+        await launchAgent(session);
+        return { key: session.ref.key, agent: session.agent };
       },
     },
   ];
