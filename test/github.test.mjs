@@ -143,4 +143,17 @@ describe("createDashboardFetcher", () => {
     assert.equal(flaky.stats.full, true);
     assert.equal(fetcher.stats.fetched, 0);
   });
+
+  it("leaves merge state out of the team search, which GitHub times out computing", async () => {
+    const queries = [];
+    const request = async (query, vars) => {
+      queries.push(query);
+      return Object.fromEntries(Object.keys(vars).map((key) => [key, { nodes: [] }]));
+    };
+    await createDashboardFetcher({ request })();
+    const selection = (key) => queries[0].match(new RegExp(`${key}: search\\([^)]*\\) \\{ nodes \\{ ([^}]*)`))[1];
+    for (const key of ["mine", "requested", "reviewed"]) assert.match(selection(key), /mergeable mergeStateStatus/, key);
+    assert.doesNotMatch(selection("team"), /merge/);
+    assert.doesNotMatch(queries[0].match(/fragment lite[\s\S]*/)[0], /merge/);
+  });
 });
