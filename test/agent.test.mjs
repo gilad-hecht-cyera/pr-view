@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   actionsJobId,
@@ -166,13 +169,34 @@ describe("launchScript", () => {
       script,
       [
         "#!/bin/sh",
+        `fail() { printf '%s\\n\\nPress Return to close this window. ' "$1"; read -r _; exit 1; }`,
         `prompt="$(cat '/tmp/d/prompt.md')"`,
         "rm -rf '/tmp/d'",
-        `cd '/Users/o'\\''neil/git/r' || exit 1`,
+        `cd '/Users/o'\\''neil/git/r' || fail 'No folder at /Users/o'\\''neil/git/r: fix agentRepos in config.json'`,
+        `command -v 'claude' >/dev/null 2>&1 || fail 'No claude on your login shell'\\''s PATH. Install it, or use Copy prompt in PReView.'`,
         `exec 'claude' '--name' 'PR r#1' "$prompt"`,
         "",
       ].join("\n"),
     );
+  });
+
+  function runScript({ cwd = tmpdir(), cli = "pr-view-no-such-cli" } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "pr-view-agent-test-"));
+    writeFileSync(join(dir, "prompt.md"), "fix it");
+    const script = launchScript({ dir, promptPath: join(dir, "prompt.md"), cwd, command: [cli] });
+    return spawnSync("sh", ["-c", script], { input: "\n", encoding: "utf8" });
+  }
+
+  it("waits for Return with a message instead of closing when the CLI is missing", () => {
+    const run = runScript();
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "No pr-view-no-such-cli on your login shell's PATH. Install it, or use Copy prompt in PReView.\n\nPress Return to close this window. ");
+  });
+
+  it("waits for Return with a message when the checkout is gone", () => {
+    const run = runScript({ cwd: "/pr-view/no/such/checkout", cli: "sh" });
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /^No folder at \/pr-view\/no\/such\/checkout: fix agentRepos in config\.json\n\nPress Return/);
   });
 });
 
@@ -189,11 +213,12 @@ describe("repoDir", () => {
 });
 
 describe("launchAgentSession", () => {
-  function fakeIo({ hasFolder = true, openFails = false } = {}) {
+  function fakeIo({ hasFolder = true, hasCli = true, openFails = false } = {}) {
     const calls = [];
     return {
       calls,
       io: {
+        loginShell: () => "/bin/zsh",
         access: async (path) => {
           calls.push(["access", path]);
           if (!hasFolder) throw new Error("ENOENT");
@@ -202,7 +227,8 @@ describe("launchAgentSession", () => {
         writeFile: async (path, data, opts) => calls.push(["writeFile", path, data, opts.mode]),
         execFile: async (file, args) => {
           calls.push(["execFile", file, ...args]);
-          if (openFails) throw new Error("Unable to find application named 'Nope'");
+          if (file === "/bin/zsh" && !hasCli) throw new Error("exit 1");
+          if (file === "open" && openFails) throw new Error("Unable to find application named 'Nope'");
         },
         rm: async (path) => calls.push(["rm", path]),
       },
@@ -219,6 +245,18 @@ describe("launchAgentSession", () => {
     assert.match(writes[1][2], /exec 'claude' '--model' 'opus' '--name' 'PR core#1' "\$prompt"/);
     assert.equal(writes[1][3], 0o700);
     assert.deepEqual(calls.at(-1), ["execFile", "open", "-a", "Terminal", "/tmp/pr-view-agent-x/start.command"]);
+  });
+
+  it("checks the CLI through an interactive login shell before writing anything", async () => {
+    const { calls, io } = fakeIo({ hasCli: false });
+    await assert.rejects(
+      launchAgentSession(options, io),
+      (err) => err instanceof AgentSetupError && err.status === 400 && /^No claude on your login shell's PATH\. Install it, or use Copy prompt/.test(err.message),
+    );
+    assert.deepEqual(calls, [
+      ["access", "/src/core"],
+      ["execFile", "/bin/zsh", "-ilc", 'command -v "$1"', "pr-view", "claude"],
+    ]);
   });
 
   it("refuses a missing checkout before writing anything", async () => {

@@ -50,6 +50,10 @@ describe("send to agent", () => {
     assert.equal(hasButton(reviewing), false);
   });
 
+  it("offers Copy prompt next to Send, for people without either CLI", () => {
+    assert.match(html, /<button type="button" id="agent-copy">Copy prompt<\/button><button type="button" id="agent-send" class="primary">Send<\/button>/);
+  });
+
   it("offers Claude and Codex in the header with their models", () => {
     assert.match(html, /data-agent-choice="claude" data-model="opus"/);
     assert.match(html, /data-agent-choice="codex" data-model="gpt-x"/);

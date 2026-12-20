@@ -94,7 +94,7 @@ function agentSwitch(config) {
 const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-title">
   <header><b id="agent-title">Send to agent</b><span id="agent-pr" class="agent-pr"></span><span class="spacer"></span><span id="agent-model" class="agent-model"></span></header>
   <textarea id="agent-prompt" spellcheck="false" aria-label="Prompt"></textarea>
-  <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-send" class="primary">Send</button></footer>
+  <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-copy">Copy prompt</button><button type="button" id="agent-send" class="primary">Send</button></footer>
 </dialog>`;
 
 function card(c, { config, viewer, kind }) {
@@ -461,6 +461,7 @@ const AGENT_LABELS = { claude: "Claude", codex: "Codex" };
 const agentDialog = document.getElementById("agent-dialog");
 const agentText = document.getElementById("agent-prompt");
 const agentSend = document.getElementById("agent-send");
+const agentCopy = document.getElementById("agent-copy");
 const agentNote = document.getElementById("agent-note");
 const AGENT_HINT = agentNote.textContent;
 let agentPr = null;
@@ -489,6 +490,7 @@ function showAgentPrompt(text, ready) {
   agentText.value = text;
   agentText.readOnly = !ready;
   agentSend.disabled = !ready;
+  agentCopy.disabled = !ready;
 }
 
 function showAgentNote(text, error = false) {
@@ -546,6 +548,12 @@ async function sendAgent() {
   }
 }
 
+async function copyAgentPrompt() {
+  if (agentCopy.disabled) return;
+  await copy(agentText.value);
+  showAgentNote("Copied. Paste it into any agent.");
+}
+
 document.addEventListener("click", (e) => {
   const go = e.target.closest("[data-agent-pr]");
   const choice = e.target.closest("[data-agent-choice]");
@@ -557,6 +565,7 @@ document.addEventListener("click", (e) => {
 });
 document.getElementById("agent-cancel").addEventListener("click", () => agentDialog.close());
 agentSend.addEventListener("click", sendAgent);
+agentCopy.addEventListener("click", copyAgentPrompt);
 agentText.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendAgent();
 });
@@ -923,7 +932,7 @@ details.team .hint { color: var(--faint); font-size: 12px; }
 .agent-note { font-size: 12px; color: var(--faint); }
 .agent-note.error { color: var(--bad); font-weight: 600; }
 .agent-dialog footer button {
-  padding: 6px 16px; border-radius: 999px; font: 600 13px var(--sans); cursor: pointer;
+  padding: 6px 16px; border-radius: 999px; font: 600 13px var(--sans); cursor: pointer; white-space: nowrap;
   color: var(--muted); background: none; border: 1px solid var(--line);
 }
 .agent-dialog footer button.primary { color: var(--bg); background: var(--violet); border-color: var(--violet); }

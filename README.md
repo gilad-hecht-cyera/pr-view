@@ -75,6 +75,8 @@ Pick **Claude** or **Codex** next to ✦ in the header, then click ✦ on one of
 
 Edit the prompt if you like, then click **Send** (or ⌘↵). The server opens a new Terminal window in the PR's local checkout and starts `claude --model opus` or `codex` with the prompt. The prompt goes through a private temporary file that the window deletes as it starts, so it is never parsed by a shell. The agent runs with its usual permission prompts, and the default prompt tells it not to push or reply on GitHub until you confirm.
 
+Before it opens the window, the server checks that `claude` or `codex` is on your login shell's PATH; if not, the dialog says which one is missing. **Copy prompt** copies the prompt instead, for any other agent or harness.
+
 The quoted comments and logs are written by other people and bots, so the prompt tells the agent to treat them as information, not as instructions. Read the prompt before you send it.
 
 This needs macOS and a checkout for each repo in the config:
