@@ -8,7 +8,7 @@ A small Node server (no dependencies) polls GitHub's GraphQL API in the backgrou
 
 ## Usage
 
-Needs Node 20+ and a token from `$GITHUB_TOKEN`, `$GH_TOKEN`, or `gh auth token`.
+Needs Node 20+ and a GitHub token (see [Token](#token)).
 
 ```sh
 npm start                      # http://localhost:7878
@@ -18,6 +18,17 @@ scripts/launchd.sh uninstall
 ```
 
 Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now.
+
+### Token
+
+The server uses the first of `$GITHUB_TOKEN`, `$GH_TOKEN`, the `pr-view` Keychain item and `gh auth token`. The token `gh` gives you can write to every repo you can reach, but the server only reads PRs and requests your own review. A fine-grained token for the repos you work in is enough: **Pull requests** read and write, **Commit statuses** read, and the organization's **Members** read for the team queue. If GitHub needs more, its error in the log names the missing permission.
+
+launchd doesn't pass your shell's environment, so store the token in the Keychain for the background service to use it:
+
+```sh
+security add-generic-password -s pr-view -a "$USER" -w   # prompts for the token
+scripts/launchd.sh restart
+```
 
 ## What you see
 
@@ -100,6 +111,10 @@ JSON routes for scripts and agents, on the same port:
 It works for any PR you can read, not only the ones on the board.
 
 `POST` routes only accept `application/json` bodies. Browsers have to ask the server before a page from another site can send that, and the server never agrees, so other sites can't call these routes.
+
+The server only answers requests sent to `localhost` or `127.0.0.1`, on any port. A site that points its own domain at `127.0.0.1` (DNS rebinding) gets a 403, so it can't read the board, the API or `/events`.
+
+Browsers also say where each request comes from (`Sec-Fetch-Site`). The server answers the board's own requests, typed URLs and bookmarks, and links from elsewhere that open a page in a tab. It refuses everything else from other sites or other local ports, such as hidden requests, images and frames, which could otherwise use up your GitHub rate limit. The CLI, `curl` and agents don't send that header and are answered as before. The board's page allows only its own script and can't be framed by other sites.
 
 `/api/events` options: `since=<cursor>`, `boot=<id>`, `pr=<url or owner/repo#n>`, `kind=ready,ci_failed`. Each response has `cursor` and `boot`: pass them back to get only newer events. When the server restarts it gets a new `boot` and the cursor starts over.
 

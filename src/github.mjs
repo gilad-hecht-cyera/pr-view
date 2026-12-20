@@ -66,14 +66,35 @@ export const DETAILS_QUERY = `query($ids: [ID!]!) {
 }
 ${PR_FIELDS}`;
 
-export function resolveToken() {
-  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
-  if (process.env.GH_TOKEN) return process.env.GH_TOKEN;
+const KEYCHAIN_SERVICE = "pr-view";
+
+const TOKEN_COMMANDS = [
+  ["security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"]],
+  ["gh", ["auth", "token"]],
+];
+
+function runQuietly(command, args) {
+  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
+function tokenFrom(run, command, args) {
   try {
-    return execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
+    return run(command, args).trim();
   } catch {
-    throw new Error("No GitHub token: set GITHUB_TOKEN or log in with `gh auth login`");
+    return "";
   }
+}
+
+export function resolveToken({ env = process.env, run = runQuietly } = {}) {
+  if (env.GITHUB_TOKEN) return env.GITHUB_TOKEN;
+  if (env.GH_TOKEN) return env.GH_TOKEN;
+  for (const [command, args] of TOKEN_COMMANDS) {
+    const token = tokenFrom(run, command, args);
+    if (token) return token;
+  }
+  throw new Error(
+    `No GitHub token: set GITHUB_TOKEN, add a \`${KEYCHAIN_SERVICE}\` Keychain item, or log in with \`gh auth login\``,
+  );
 }
 
 async function graphql(token, query, variables) {

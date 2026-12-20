@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import { boardJson, checksJson, createApi, parsePrRef, prDetailJson } from "../src/api.mjs";
+import {
+  boardJson,
+  checksJson,
+  createApi,
+  isAllowedRequest,
+  isLocalHost,
+  parsePrRef,
+  prDetailJson,
+  refusalReason,
+} from "../src/api.mjs";
 import { createEventLog } from "../src/events.mjs";
 import { buildModel } from "../src/model.mjs";
 import { bot, ME, pr, review, user, viewer } from "./fixtures.mjs";
@@ -32,6 +41,68 @@ describe("parsePrRef", () => {
     for (const bad of ["", "12", "acme#12", "acme/core", "https://github.com/acme/core/issues/1"]) {
       assert.equal(parsePrRef(bad), null, bad);
     }
+  });
+
+  it("rejects . and .. as owner or repo, which would change the GitHub API path", () => {
+    for (const bad of ["https://github.com/../user/pull/1", "../user#1", "acme/..#1", "./core/1", "acme/./pull/1"]) {
+      assert.equal(parsePrRef(bad), null, bad);
+    }
+    assert.equal(parsePrRef("acme/.github#1").repo, ".github");
+  });
+});
+
+describe("isLocalHost", () => {
+  it("accepts localhost and 127.0.0.1 on any port", () => {
+    for (const host of ["localhost", "localhost:7878", "LocalHost:80", "127.0.0.1", "127.0.0.1:7878"]) {
+      assert.equal(isLocalHost(host), true, host);
+    }
+  });
+
+  it("rejects other names, including ones that resolve to 127.0.0.1", () => {
+    const rebound = ["evil.com:7878", "localhost.evil.com:7878", "127.0.0.1.nip.io:7878"];
+    const malformed = [undefined, "", "evil.com@localhost:7878", "localhost:7878/x", "localhost:"];
+    const unbound = ["[::1]:7878", "0.0.0.0:7878"];
+    for (const host of [...rebound, ...malformed, ...unbound]) {
+      assert.equal(isLocalHost(host), false, String(host));
+    }
+  });
+});
+
+describe("isAllowedRequest", () => {
+  const fetchFrom = (site, mode, dest) => ({ "sec-fetch-site": site, "sec-fetch-mode": mode, "sec-fetch-dest": dest });
+
+  it("allows the board itself, typed URLs and clients that send no fetch metadata", () => {
+    assert.equal(isAllowedRequest("POST", fetchFrom("same-origin", "cors", "empty")), true);
+    assert.equal(isAllowedRequest("GET", fetchFrom("none", "navigate", "document")), true);
+    assert.equal(isAllowedRequest("POST", {}), true);
+  });
+
+  it("allows a link from another site to open a page in a tab", () => {
+    assert.equal(isAllowedRequest("GET", fetchFrom("cross-site", "navigate", "document")), true);
+  });
+
+  it("refuses everything else another site, or another localhost port, can send", () => {
+    const refused = [
+      ["GET", fetchFrom("cross-site", "no-cors", "empty")],
+      ["GET", fetchFrom("cross-site", "no-cors", "image")],
+      ["GET", fetchFrom("cross-site", "navigate", "iframe")],
+      ["GET", fetchFrom("cross-site", "cors", "empty")],
+      ["POST", fetchFrom("cross-site", "navigate", "document")],
+      ["POST", fetchFrom("same-site", "no-cors", "empty")],
+      ["GET", fetchFrom("same-site", "navigate", "iframe")],
+    ];
+    for (const [method, headers] of refused) {
+      assert.equal(isAllowedRequest(method, headers), false, `${method} ${JSON.stringify(headers)}`);
+    }
+  });
+});
+
+describe("refusalReason", () => {
+  it("checks the Host before where the request came from", () => {
+    const local = { host: "localhost:7878" };
+    assert.equal(refusalReason({ method: "GET", headers: local }), null);
+    assert.match(refusalReason({ method: "GET", headers: { host: "evil.com:7878" } }), /localhost or 127\.0\.0\.1/);
+    assert.match(refusalReason({ method: "POST", headers: { ...local, "sec-fetch-site": "cross-site" } }), /other sites/);
   });
 });
 

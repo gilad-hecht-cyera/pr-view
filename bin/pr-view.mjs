@@ -5,12 +5,12 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createApi } from "../src/api.mjs";
+import { createApi, refusalReason } from "../src/api.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { createDashboardFetcher, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
-import { render } from "../src/render.mjs";
+import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { createStore } from "../src/store.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,7 +51,7 @@ The other commands talk to a running server ($PR_VIEW_URL or -p) and print JSON.
 wait exits 0 when the condition is met, 1 when it can no longer be met
 (CI failed, changes requested, conflicts, closed), 2 on timeout, 3 on errors.
 
-Token: $GITHUB_TOKEN, $GH_TOKEN, or \`gh auth token\`.`;
+Token: $GITHUB_TOKEN, $GH_TOKEN, the pr-view Keychain item, or \`gh auth token\`.`;
 
 async function loadConfig(path) {
   try {
@@ -153,6 +153,11 @@ async function serve() {
   }, 25_000).unref();
 
   const server = createServer(async (req, res) => {
+    const refused = refusalReason(req);
+    if (refused) {
+      res.writeHead(403, { "content-type": "text/plain" }).end(`${refused}\n`);
+      return;
+    }
     const url = new URL(req.url, "http://localhost");
     try {
       if (await api(req, res, url)) return;
@@ -162,7 +167,13 @@ async function serve() {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
+        res
+          .writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": CONTENT_SECURITY_POLICY,
+          })
+          .end(html);
         return;
       }
       if (req.method === "GET" && url.pathname === "/events") {

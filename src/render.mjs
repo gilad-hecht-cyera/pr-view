@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { relativeTime } from "./model.mjs";
 
 const esc = (s) =>
@@ -448,6 +449,17 @@ paintBell();
 connect();
 paint();
 `;
+
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  `script-src 'sha256-${createHash("sha256").update(CLIENT_JS).digest("base64")}'`,
+  "style-src 'unsafe-inline'",
+  "img-src https: data:",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 const CSS = `
 :root {
