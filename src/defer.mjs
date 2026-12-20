@@ -11,12 +11,6 @@ export function isDeferDays(days) {
   return typeof days === "number" && days > 0 && days <= MAX_DEFER_DAYS;
 }
 
-export function deferDays(config) {
-  const days = config.deferDays ?? DEFAULT_DEFER_DAYS;
-  if (!isDeferDays(days)) throw new Error(`Bad config: deferDays must be a number above 0 and at most ${MAX_DEFER_DAYS}`);
-  return days;
-}
-
 export function deferPresets(defaultDays) {
   return [...new Set([...PRESET_DAYS, defaultDays])].sort((a, b) => a - b);
 }

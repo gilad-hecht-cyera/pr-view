@@ -43,13 +43,21 @@ export const SEARCHES = {
 
 const LITE_FIELDS = `
 fragment lite on PullRequest {
-  id number updatedAt isDraft reviewDecision mergeable mergeStateStatus headRefOid
+  id number updatedAt isDraft reviewDecision headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
 
+const MERGE_STATE = "... on PullRequest { mergeable mergeStateStatus }";
+// GitHub times out computing merge state for 50 team PRs at once; their details still carry it.
+const SEARCHES_WITHOUT_MERGE_STATE = new Set(["team"]);
+
+function liteSelection(key) {
+  return SEARCHES_WITHOUT_MERGE_STATE.has(key) ? "...lite" : `...lite ${MERGE_STATE}`;
+}
+
 export function buildLiteQuery(searches) {
   const parts = Object.keys(searches).map(
-    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ...lite } }`,
+    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ${liteSelection(key)} } }`,
   );
   const vars = Object.keys(searches).map((key) => `$${key}: String!`).join(", ");
   return `query(${vars}) {

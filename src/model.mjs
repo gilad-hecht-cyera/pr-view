@@ -1,3 +1,5 @@
+import { activeLanes, enabled } from "./settings.mjs";
+
 const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 const JIRA_ANYWHERE = /\b([A-Z][A-Z0-9]+-\d+)\b/;
 const JIRA_IN_BRANCH = /(?:^|[/_-])([A-Za-z][A-Za-z0-9]*)[-_](\d+)(?=$|[/_-])/;
@@ -194,7 +196,7 @@ export function enrich(pr, me) {
 
 export function buildModel({ viewer, results }, config = {}) {
   const me = viewer.login;
-  const lanes = config.lanes ?? [];
+  const lanes = activeLanes(config);
   const mineRaw = dedupe(results.mine ?? []);
   const headToNumber = new Map(mineRaw.map((pr) => [pr.headRefName, pr.number]));
 
@@ -216,7 +218,7 @@ export function buildModel({ viewer, results }, config = {}) {
   });
 
   const taken = new Set([...mineRaw, ...reviewingRaw].map((pr) => pr.url));
-  const team = dedupe(results.team ?? [])
+  const team = (enabled(config, "teamQueue") ? dedupe(results.team ?? []) : [])
     .filter((pr) => !taken.has(pr.url) && pr.author?.login !== me)
     .sort(byUpdated)
     .map((pr) => enrich(pr, me));

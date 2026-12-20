@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from "./agent.mjs";
 import { DEFAULT_DEFER_DAYS, isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
-import { prKey } from "./events.mjs";
+import { EVENT_KINDS, prKey } from "./events.mjs";
+import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
 
@@ -265,6 +266,29 @@ function deferRequest(body, defaultDays) {
 
 const NO_DEFERRALS = { until: () => null };
 
+function requireFeature(settings, key, label) {
+  if (!enabled(settings.current, key)) throw new HttpError(403, `The ${label} feature is off: turn on features.${key} in /settings`);
+}
+
+const READ_ONLY_SETTINGS = {
+  path: null,
+  current: {},
+  async save() {
+    throw new HttpError(503, "This server has no settings file");
+  },
+};
+
+export function settingsJson(settings) {
+  return {
+    path: settings.path,
+    settings: settings.current,
+    features: featureList(settings.current),
+    eventKinds: EVENT_KINDS,
+    notifyRoles: NOTIFY_ROLES,
+    unknownKeys: unknownKeys(settings.current),
+  };
+}
+
 export function createApi({
   store,
   events,
@@ -272,23 +296,24 @@ export function createApi({
   currentModel,
   fetchPr,
   requestReview,
+  settings = READ_ONLY_SETTINGS,
   agentPrompt,
   launchAgent,
   deferrals = NO_DEFERRALS,
-  deferDays = DEFAULT_DEFER_DAYS,
   refreshSoon = () => {},
   nextPoll,
   now,
   pause,
   logError = console.error,
 }) {
+  const deferredUntil = (key) => (enabled(settings.current, "defer") ? deferrals.until(key) : null);
   const routes = [
     {
       method: "GET",
       path: /^\/api\/prs$/,
       async run() {
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
-        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferrals.until);
+        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferredUntil);
       },
     },
     {
@@ -337,6 +362,9 @@ export function createApi({
       method: "POST",
       path: /^\/api\/review-request$/,
       async run(_url, _match, req) {
+        if (!enabled(settings.current, "addPr")) {
+          throw new HttpError(403, "The Add PR feature is off: turn on features.addPr in /settings");
+        }
         const ref = requirePr((await readJson(req)).pr);
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
         const login = store.state.data.viewer.login;
@@ -347,8 +375,24 @@ export function createApi({
     },
     {
       method: "GET",
+      path: /^\/api\/settings$/,
+      async run() {
+        return settingsJson(settings);
+      },
+    },
+    {
+      method: "PUT",
+      path: /^\/api\/settings$/,
+      async run(_url, _match, req) {
+        await settings.save(await readJson(req));
+        return settingsJson(settings);
+      },
+    },
+    {
+      method: "GET",
       path: /^\/api\/pr\/([\w.-]+)\/([\w.-]+)\/(\d+)\/agent-prompt$/,
       async run(_url, [, owner, repo, n]) {
+        requireFeature(settings, "sendToAgent", "Send to agent");
         const raw = await fetchPr({ owner, repo, number: Number(n) });
         if (!raw) throw new HttpError(404, `No PR ${owner}/${repo}#${n}`);
         const detail = prDetailJson(raw);
@@ -359,6 +403,7 @@ export function createApi({
       method: "POST",
       path: /^\/api\/agent-session$/,
       async run(_url, _match, req) {
+        requireFeature(settings, "sendToAgent", "Send to agent");
         const session = agentSessionRequest(await readJson(req, MAX_AGENT_SESSION_BODY));
         await launchAgent(session);
         return { key: session.ref.key, agent: session.agent };
@@ -368,7 +413,8 @@ export function createApi({
       method: "POST",
       path: /^\/api\/defer$/,
       async run(_url, _match, req) {
-        const { ref, days } = deferRequest(await readJson(req), deferDays);
+        requireFeature(settings, "defer", "Defer PRs");
+        const { ref, days } = deferRequest(await readJson(req), settings.current.deferDays ?? DEFAULT_DEFER_DAYS);
         return { key: ref.key, until: await deferrals.defer(ref.key, days) };
       },
     },
@@ -376,6 +422,7 @@ export function createApi({
       method: "POST",
       path: /^\/api\/undefer$/,
       async run(_url, _match, req) {
+        requireFeature(settings, "defer", "Defer PRs");
         const ref = requirePr((await readJson(req)).pr);
         return { key: ref.key, wasDeferred: await deferrals.undefer(ref.key) };
       },
@@ -384,15 +431,16 @@ export function createApi({
 
   return async function handle(req, res, url) {
     if (!url.pathname.startsWith("/api/")) return false;
-    const route = routes.find((r) => r.path.test(url.pathname));
+    const matching = routes.filter((r) => r.path.test(url.pathname));
+    const route = matching.find((r) => r.method === req.method);
     try {
-      if (!route) throw new HttpError(404, `No route ${url.pathname}`);
-      if (route.method !== req.method) throw new HttpError(405, `Use ${route.method} for ${url.pathname}`);
+      if (!matching.length) throw new HttpError(404, `No route ${url.pathname}`);
+      if (!route) throw new HttpError(405, `Use ${matching.map((r) => r.method).join(" or ")} for ${url.pathname}`);
       sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req, res));
     } catch (err) {
       const status = err instanceof HttpError || (err.status >= 400 && err.status < 500) ? err.status : 502;
       if (status >= 500) logError(err);
-      sendJson(res, status, { error: String(err.message ?? err) });
+      sendJson(res, status, { error: String(err.message ?? err), ...(err.errors ? { errors: err.errors } : {}) });
     }
     return true;
   };

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { createDeferrals, deferDays, deferPresets, splitDeferred } from "../src/defer.mjs";
+import { createDeferrals, deferPresets, splitDeferred } from "../src/defer.mjs";
 import { buildModel } from "../src/model.mjs";
 import { ME, pr, user, viewer } from "./fixtures.mjs";
 
@@ -93,18 +93,6 @@ describe("createDeferrals", async () => {
     assert.equal(deferrals.until("o/r#1"), "2026-12-25T00:00:00.000Z");
     assert.equal(deferrals.until("o/r#2"), null);
     assert.equal(deferrals.until("o/r#3"), null);
-  });
-});
-
-describe("deferDays", () => {
-  it("defaults to 3 days and accepts a configured number of days", () => {
-    assert.equal(deferDays({}), 3);
-    assert.equal(deferDays({ deferDays: 7 }), 7);
-    assert.equal(deferDays({ deferDays: 0.5 }), 0.5);
-  });
-
-  it("rejects days that are not a number above 0 and at most 90", () => {
-    for (const bad of [0, -1, 91, "3", false]) assert.throws(() => deferDays({ deferDays: bad }), /deferDays/, String(bad));
   });
 });
 

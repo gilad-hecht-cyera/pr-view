@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -10,6 +10,7 @@ export const DEFAULT_AGENT_MODELS = { claude: "opus" };
 const MAX_FAILING_CHECKS = 5;
 const LOG_TAIL_LINES = 60;
 const MAX_QUOTE_CHARS = 2000;
+const CLI_CHECK_TIMEOUT_MS = 10_000;
 const ACTIONS_JOB_URL = /\/actions\/runs\/\d+\/job\/(\d+)/;
 const LOG_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
 const ANSI_ESCAPE = /(?:\u001b|#x1B)\[[0-9;]*[A-Za-z]/g;
@@ -17,7 +18,7 @@ const MARKUP_NOISE = /<!--[\s\S]*?-->|<picture>[\s\S]*?<\/picture>/g;
 const NOTHING_FOUND =
   "I found nothing to address: no blocking change requests, no threads waiting on me, no failing checks and no conflicts. Check the PR's current state.";
 
-const NODE_IO = { access, mkdtemp, rm, writeFile, execFile: promisify(execFile) };
+const NODE_IO = { access, mkdtemp, rm, writeFile, execFile: promisify(execFile), loginShell: () => userInfo().shell || "/bin/sh" };
 
 export class AgentSetupError extends Error {
   constructor(message) {
@@ -147,22 +148,34 @@ export function agentCommand(agent, { model, sessionName }) {
 const shellQuote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 export function launchScript({ dir, promptPath, cwd, command }) {
+  const [cli] = command;
   return [
     "#!/bin/sh",
+    `fail() { printf '%s\\n\\nPress Return to close this window. ' "$1"; read -r _; exit 1; }`,
     `prompt="$(cat ${shellQuote(promptPath)})"`,
     `rm -rf ${shellQuote(dir)}`,
-    `cd ${shellQuote(cwd)} || exit 1`,
+    `cd ${shellQuote(cwd)} || fail ${shellQuote(missingFolderMessage(cwd))}`,
+    `command -v ${shellQuote(cli)} >/dev/null 2>&1 || fail ${shellQuote(missingCliMessage(cli))}`,
     `exec ${command.map(shellQuote).join(" ")} "$prompt"`,
     "",
   ].join("\n");
 }
 
+function missingFolderMessage(cwd) {
+  return `No folder at ${cwd}: fix agentRepos in config.json`;
+}
+
+function missingCliMessage(cli) {
+  return `No ${cli} on your login shell's PATH. Install it, or use Copy prompt in PReView.`;
+}
+
 export async function launchAgentSession({ agent, prompt, cwd, model, sessionName, terminal = "Terminal" }, io = NODE_IO) {
   await requireFolder(cwd, io);
+  const command = agentCommand(agent, { model, sessionName });
+  await requireCli(command[0], io);
   const dir = await io.mkdtemp(join(tmpdir(), "pr-view-agent-"));
   const promptPath = join(dir, "prompt.md");
   const scriptPath = join(dir, "start.command");
-  const command = agentCommand(agent, { model, sessionName });
   try {
     await io.writeFile(promptPath, asPositionalArgument(prompt), { mode: 0o600 });
     await io.writeFile(scriptPath, launchScript({ dir, promptPath, cwd, command }), { mode: 0o700 });
@@ -183,6 +196,14 @@ async function requireFolder(cwd, io) {
   try {
     await io.access(cwd);
   } catch {
-    throw new AgentSetupError(`No folder at ${cwd}: fix agentRepos in config.json`);
+    throw new AgentSetupError(missingFolderMessage(cwd));
+  }
+}
+
+async function requireCli(cli, io) {
+  try {
+    await io.execFile(io.loginShell(), ["-ilc", 'command -v "$1"', "pr-view", cli], { timeout: CLI_CHECK_TIMEOUT_MS });
+  } catch {
+    throw new AgentSetupError(missingCliMessage(cli));
   }
 }

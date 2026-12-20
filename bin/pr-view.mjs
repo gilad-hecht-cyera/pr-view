@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildAgentPrompt, collectFailures, launchAgentSession, repoDir } from "../src/agent.mjs";
 import { createApi, refusalReason } from "../src/api.mjs";
+import { loadAssets, serveAsset } from "../src/assets.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
-import { createDeferrals, deferDays, splitDeferred } from "../src/defer.mjs";
+import { createDeferrals, splitDeferred } from "../src/defer.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken } from "../src/github.mjs";
+import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
+import { enabled, openSettings } from "../src/settings.mjs";
+import { renderSettings } from "../src/settings-page.mjs";
 import { createStore } from "../src/store.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,6 +46,7 @@ pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
 pr-view add <pr>                     request your own review so the PR shows up on the board
+pr-view settings [set key=value... | unset key...]   read or change config.json, e.g. set features.teamQueue=false
 
 serve: serves the board at http://localhost:<port>. GitHub is polled in the background,
 so page loads are instant and open tabs update live.
@@ -55,13 +58,28 @@ wait exits 0 when the condition is met, 1 when it can no longer be met
 
 Token: $GITHUB_TOKEN, $GH_TOKEN, the pr-view Keychain item, or \`gh auth token\`.`;
 
-async function loadConfig(path) {
-  try {
-    return JSON.parse(await readFile(path, "utf8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return {};
-    throw new Error(`Bad config ${path}: ${err.message}`);
-  }
+const FETCHER_KEYS = ["extraQualifiers", "fullRefreshMinutes"];
+
+function searchesFor(config) {
+  if (enabled(config, "teamQueue")) return SEARCHES;
+  const { team, ...rest } = SEARCHES;
+  return rest;
+}
+
+function fetcherChanged(next, prev) {
+  return (
+    FETCHER_KEYS.some((key) => next[key] !== prev[key]) || enabled(next, "teamQueue") !== enabled(prev, "teamQueue")
+  );
+}
+
+function sendHtml(res, html) {
+  res
+    .writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": CONTENT_SECURITY_POLICY,
+    })
+    .end(html);
 }
 
 function agentDeps(token, config) {
@@ -71,43 +89,49 @@ function agentDeps(token, config) {
       const failures = await collectFailures(detail, (jobId) => fetchJobLog({ token, owner, repo, jobId }));
       return buildAgentPrompt(detail, failures);
     },
-    launchAgent: ({ ref, agent, prompt }) =>
-      launchAgentSession({
+    launchAgent: ({ ref, agent, prompt }) => {
+      const { agentRepos, agents, agentTerminal } = config();
+      return launchAgentSession({
         agent,
         prompt,
-        cwd: repoDir(config.agentRepos, `${ref.owner}/${ref.repo}`),
-        model: config.agents?.[agent]?.model,
+        cwd: repoDir(agentRepos, `${ref.owner}/${ref.repo}`),
+        model: agents?.[agent]?.model,
         sessionName: `PR ${ref.repo}#${ref.number}`,
-        terminal: config.agentTerminal,
-      }),
+        terminal: agentTerminal,
+      });
+    },
   };
 }
 
 async function serve() {
   const token = resolveToken();
-  const config = await loadConfig(values.config);
-  const defaultDeferDays = deferDays(config);
+  const settings = await openSettings(values.config);
+  const config = () => settings.current;
   const deferrals = createDeferrals({ path: resolve(dirname(values.config), "deferred.json") });
   await deferrals.load();
+  const deferredUntil = (key) => (enabled(config(), "defer") ? deferrals.until(key) : null);
   const clients = new Set();
-  const tracker = createTracker();
+  let tracker = createTracker();
   const events = createEventLog();
   const boot = randomUUID().slice(0, 8);
-  const notify = config.notify ?? DEFAULT_NOTIFY;
-  const notifications = (after) =>
-    events
+  const notifications = (after) => {
+    if (!enabled(config(), "notifications")) return [];
+    const notify = config().notify ?? DEFAULT_NOTIFY;
+    return events
       .since(after)
-      .filter((e) => shouldNotify(e, notify, deferrals.until))
+      .filter((e) => shouldNotify(e, notify, deferredUntil))
       .map((e) => ({ boot, ...e, ...describe(e) }));
+  };
   const sendNotification = (res, n) => res.write(`event: notify\ndata: ${JSON.stringify(n)}\n\n`);
   let model = null;
   let modelVersion = null;
   let trackedVersion = null;
 
   const currentModel = () => {
-    if (store.state.data && modelVersion !== store.state.version) {
-      model = buildModel(store.state.data, config);
-      modelVersion = store.state.version;
+    const version = `${store.state.version}:${settings.revision}`;
+    if (store.state.data && modelVersion !== version) {
+      model = buildModel(store.state.data, config());
+      modelVersion = version;
     }
     return model;
   };
@@ -137,14 +161,17 @@ async function serve() {
     for (const res of clients) res.write(msg);
   };
 
-  const fetchDashboard = createDashboardFetcher({
-    token,
-    extraQualifiers: config.extraQualifiers,
-    fullEveryMs: (config.fullRefreshMinutes ?? 10) * 60_000,
-  });
+  const makeFetcher = (cfg) =>
+    createDashboardFetcher({
+      token,
+      searches: searchesFor(cfg),
+      extraQualifiers: cfg.extraQualifiers,
+      fullEveryMs: (cfg.fullRefreshMinutes ?? 10) * 60_000,
+    });
+  let fetchDashboard = makeFetcher(config());
 
   const store = createStore({
-    intervalMs: (config.pollSeconds ?? 60) * 1000,
+    intervalMs: (config().pollSeconds ?? 60) * 1000,
     fetchData: async (opts) => {
       const data = await fetchDashboard(opts);
       const { rateLimit, fetched, full } = fetchDashboard.stats;
@@ -161,6 +188,17 @@ async function serve() {
   });
   store.start();
 
+  settings.onChange((next, prev) => {
+    if (fetcherChanged(next, prev)) {
+      fetchDashboard = makeFetcher(next);
+      if (enabled(next, "teamQueue") !== enabled(prev, "teamQueue")) tracker = createTracker();
+      store.refresh({ full: true });
+    }
+    store.setIntervalMs((next.pollSeconds ?? 60) * 1000);
+    for (const res of clients) res.write("event: settings\ndata: {}\n\n");
+  });
+  settings.watch();
+
   const api = createApi({
     store,
     events,
@@ -168,9 +206,9 @@ async function serve() {
     currentModel,
     fetchPr: (ref) => fetchPr({ token, ...ref }),
     requestReview: (ref) => requestReview({ token, ...ref }),
+    settings,
     ...agentDeps(token, config),
     deferrals,
-    deferDays: defaultDeferDays,
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();
@@ -182,6 +220,8 @@ async function serve() {
     for (const res of clients) res.write(": ping\n\n");
   }, 25_000).unref();
 
+  const assets = loadAssets();
+
   const server = createServer(async (req, res) => {
     const refused = refusalReason(req);
     if (refused) {
@@ -190,20 +230,19 @@ async function serve() {
     }
     const url = new URL(req.url, "http://localhost");
     try {
+      if (serveAsset(assets, req, res, url.pathname)) return;
       if (await api(req, res, url)) return;
       if (req.method === "GET" && url.pathname === "/") {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
-        const html = render(splitDeferred(currentModel(), deferrals.until), config, {
+        const html = render(splitDeferred(currentModel(), deferredUntil), config(), {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });
-        res
-          .writeHead(200, {
-            "content-type": "text/html; charset=utf-8",
-            "cache-control": "no-store",
-            "content-security-policy": CONTENT_SECURITY_POLICY,
-          })
-          .end(html);
+        sendHtml(res, html);
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/settings") {
+        sendHtml(res, renderSettings(config(), { path: settings.path }));
         return;
       }
       if (req.method === "GET" && url.pathname === "/events") {
