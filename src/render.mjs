@@ -102,6 +102,8 @@ const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labell
   <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-copy">Copy prompt</button><button type="button" id="agent-send" class="primary">Send</button></footer>
 </dialog>`;
 
+const STACK_LINKS = `<svg class="stack-links" aria-hidden="true"><defs><marker id="stack-head" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs><g></g></svg>`;
+
 const TIMER_ICON = `<svg class="timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9.5" r="5.25"/><path d="M8 9.5V6.75M6.25 1.75h3.5M8 1.75v2.5M12.4 4.6l1.1-1.1"/></svg>`;
 
 function deferButton(pr) {
@@ -131,7 +133,7 @@ function deferMenu(config) {
   return `<div id="defer-menu" class="defer-menu" role="menu" aria-label="Defer for" hidden><span>Defer for</span>${choices.join("")}</div>`;
 }
 
-function card(c, { config, viewer, kind, until, now }) {
+function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
   const labels = (pr.labels?.nodes ?? [])
@@ -158,7 +160,8 @@ function card(c, { config, viewer, kind, until, now }) {
     .filter(Boolean)
     .join("");
 
-  return `<article class="card${c.ci === "fail" ? " is-failing" : ""}">
+  const stackedOn = c.stackedOn ? ` data-stacked-on="${esc(stackBaseKey(c))}"` : "";
+  return `<article class="card${c.ci === "fail" ? " is-failing" : ""}${isUnderBase ? " under-base" : ""}" data-pr="${esc(prKey(pr))}"${stackedOn}>
   <div class="top">
     <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
     ${jiraChip(title.jira, config)}
@@ -181,8 +184,44 @@ function card(c, { config, viewer, kind, until, now }) {
 </article>`;
 }
 
+function stackBaseKey(prCard) {
+  return prCard.stackedOn ? prKey({ repository: prCard.pr.repository, number: prCard.stackedOn }) : null;
+}
+
+function stackRoot(prCard, byKey) {
+  const chain = new Set([prCard]);
+  let root = prCard;
+  for (;;) {
+    const base = byKey.get(stackBaseKey(root));
+    if (!base || chain.has(base)) return root;
+    chain.add(base);
+    root = base;
+  }
+}
+
+function stackOrder(cards) {
+  const byKey = new Map(cards.map((prCard) => [prKey(prCard.pr), prCard]));
+  const dependents = new Map();
+  for (const prCard of cards) {
+    const base = byKey.get(stackBaseKey(prCard));
+    if (base) dependents.set(base, [...(dependents.get(base) ?? []), prCard]);
+  }
+  const ordered = new Set();
+  const place = (prCard) => {
+    if (ordered.has(prCard)) return;
+    ordered.add(prCard);
+    for (const dependent of dependents.get(prCard) ?? []) place(dependent);
+  };
+  for (const prCard of cards) place(stackRoot(prCard, byKey));
+  return [...ordered];
+}
+
 function column(col, cards, ctx, tone) {
-  const body = cards.length ? cards.map((c) => card(c, ctx)).join("\n") : `<div class="empty">nothing here</div>`;
+  const showsStacks = enabled(ctx.config, "stackArrows");
+  const isUnderBase = (prCard, index) => showsStacks && index > 0 && stackBaseKey(prCard) === prKey(cards[index - 1].pr);
+  const body = cards.length
+    ? cards.map((prCard, index) => card(prCard, { ...ctx, isUnderBase: isUnderBase(prCard, index) })).join("\n")
+    : `<div class="empty">nothing here</div>`;
   return `<section class="col col-${col.id} tone-${tone}">
   <header><h3>${esc(col.name)}</h3><span class="count">${cards.length}</span><span class="hint">${esc(col.hint)}</span></header>
   ${body}
@@ -190,8 +229,9 @@ function column(col, cards, ctx, tone) {
 }
 
 function board(columns, cards, ctx, tone) {
+  const order = enabled(ctx.config, "stackArrows") ? stackOrder : (columnCards) => columnCards;
   return `<div class="board cols-${columns.length}">${columns
-    .map((col) => column(col, cards.filter((c) => c.column === col.id), ctx, tone))
+    .map((col) => column(col, order(cards.filter((c) => c.column === col.id)), ctx, tone))
     .join("\n")}</div>`;
 }
 
@@ -277,7 +317,8 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </header>
 
 <main>
-  <section class="group">
+  <section class="group mine">
+    ${enabled(config, "stackArrows") && model.mine.some((c) => c.stackedOn) ? STACK_LINKS : ""}
     <h2 class="group-title">Mine <span>${model.mine.length}</span></h2>
     ${lanes || `<div class="empty big">${noMine}</div>`}
   </section>

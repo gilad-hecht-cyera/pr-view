@@ -42,6 +42,12 @@ export const FEATURES = [
     description: "A timer on each card hides the PR in a Deferred section, without notifications, for a few days. Off puts deferred PRs back on the board.",
     default: true,
   },
+  {
+    key: "stackArrows",
+    label: "Stack arrows",
+    description: "Keep each stack of your PRs together in its column, base on top, with an arrow from each base to the PR stacked on it.",
+    default: true,
+  },
 ];
 
 export const NOTIFY_ROLES = ["mine", "reviewing", "team"];
