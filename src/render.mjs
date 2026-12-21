@@ -1,6 +1,7 @@
 import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
+import { DEFAULT_DEFER_DAYS, deferPresets } from "./defer.mjs";
 import { prKey } from "./events.mjs";
-import { relativeTime } from "./model.mjs";
+import { relativeTime, timeUntil } from "./model.mjs";
 import { enabled } from "./settings.mjs";
 
 export const esc = (s) =>
@@ -101,7 +102,36 @@ const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labell
   <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-copy">Copy prompt</button><button type="button" id="agent-send" class="primary">Send</button></footer>
 </dialog>`;
 
-function card(c, { config, viewer, kind }) {
+const TIMER_ICON = `<svg class="timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9.5" r="5.25"/><path d="M8 9.5V6.75M6.25 1.75h3.5M8 1.75v2.5M12.4 4.6l1.1-1.1"/></svg>`;
+
+function deferButton(pr) {
+  return `<button type="button" class="defer-go" data-defer-pr="${esc(prKey(pr))}" title="Defer" aria-label="Defer" aria-haspopup="menu">${TIMER_ICON}</button>`;
+}
+
+function undeferButton(pr) {
+  return `<button type="button" class="defer-go" data-undefer-pr="${esc(prKey(pr))}" title="Bring back now" aria-label="Bring back now">↩</button>`;
+}
+
+function backIn(until, now) {
+  const at = new Date(until).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return `<span class="back-in" title="Back on the board ${esc(at)}">${TIMER_ICON} back in ${esc(timeUntil(until, now))}</span>`;
+}
+
+function dayLabel(days) {
+  if (days % 7 === 0) return days === 7 ? "1 week" : `${days / 7} weeks`;
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+function deferMenu(config) {
+  const fallback = config.deferDays ?? DEFAULT_DEFER_DAYS;
+  const choices = deferPresets(fallback).map(
+    (days) =>
+      `<button type="button" role="menuitem" data-defer-days="${days}"${days === fallback ? ' class="default"' : ""}>${esc(dayLabel(days))}</button>`,
+  );
+  return `<div id="defer-menu" class="defer-menu" role="menu" aria-label="Defer for" hidden><span>Defer for</span>${choices.join("")}</div>`;
+}
+
+function card(c, { config, viewer, kind, until, now }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
   const labels = (pr.labels?.nodes ?? [])
@@ -117,6 +147,7 @@ function card(c, { config, viewer, kind }) {
     ? `<span class="ci ci-${c.ci}" title="CI ${c.ci === "pass" ? "passing" : c.ci === "fail" ? "failing" : "running"}"></span>`
     : "";
   const meta = [
+    until ? backIn(until, now) : "",
     `<span class="diff"><b class="add">+${pr.additions}</b><b class="del">−${pr.deletions}</b></span>`,
     `<span>${esc(relativeTime(pr.updatedAt))}</span>`,
     c.unresolved ? `<span class="threads" title="Unresolved review threads">● ${c.unresolved} open</span>` : "",
@@ -135,6 +166,7 @@ function card(c, { config, viewer, kind }) {
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
     ${kind === "mine" && needsAgent(c) && enabled(config, "sendToAgent") ? agentButton(pr) : ""}
+    ${enabled(config, "defer") ? (until ? undeferButton(pr) : deferButton(pr)) : ""}
   </div>
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
@@ -176,6 +208,15 @@ function teamRow(c, ctx) {
 </li>`;
 }
 
+function deferredGroup(deferred, ctx) {
+  if (!deferred.length) return "";
+  const cards = deferred.map(({ card: c, kind, until }) => card(c, { ...ctx, kind, until }));
+  return `<details class="group deferred" data-wake="${esc(deferred[0].until)}">
+    <summary><h2 class="group-title">Deferred <span>${deferred.length}</span></h2><span class="hint">Back on the board when their time is up</span></summary>
+    <div class="deferred-cards">${cards.join("\n")}</div>
+  </details>`;
+}
+
 export function favicon(pending = 0) {
   const badge =
     pending > 0
@@ -184,9 +225,11 @@ export function favicon(pending = 0) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8adff"/><stop offset="1" stop-color="#82aaff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><g fill="none" stroke="#16141f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><path d="M18 24v16"/><path d="M46 40V28a8 8 0 0 0-8-8h-6"/><path d="M37 14l-6 6 6 6"/></g>${badge}</svg>`;
 }
 
-export function render(model, config = {}, { generatedAt = new Date(), version = "" } = {}) {
+export function render(model, config = {}, { generatedAt = new Date(), version = "", now = Date.now() } = {}) {
   const { viewer } = model;
-  const ctx = { config, viewer };
+  const deferred = model.deferred ?? [];
+  const ctx = { config, viewer, now };
+  const noMine = deferred.some((d) => d.kind === "mine") ? "All your open PRs are deferred." : "No open PRs. Go write some code.";
 
   const lanes = model.laneNames
     .map((name, i) => ({ name, color: laneColor(config, name, i), cards: model.mine.filter((c) => c.lane === name) }))
@@ -236,7 +279,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 <main>
   <section class="group">
     <h2 class="group-title">Mine <span>${model.mine.length}</span></h2>
-    ${lanes || `<div class="empty big">No open PRs. Go write some code.</div>`}
+    ${lanes || `<div class="empty big">${noMine}</div>`}
   </section>
 
   <section class="group">
@@ -245,6 +288,8 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
       ${board(REVIEW_COLUMNS, model.reviewing, { ...ctx, kind: "review" }, "review")}
     </div>
   </section>
+
+  ${deferredGroup(deferred, ctx)}
 
   ${
     model.team.length
@@ -257,6 +302,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </main>
 
 ${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
+${enabled(config, "defer") ? deferMenu(config) : ""}
 
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
@@ -264,7 +310,7 @@ ${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>

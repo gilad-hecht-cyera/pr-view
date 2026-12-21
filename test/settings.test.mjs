@@ -71,6 +71,13 @@ describe("validateSettings", () => {
     assert.deepEqual(validateSettings(full), []);
   });
 
+  it("checks deferDays", () => {
+    assert.deepEqual(validateSettings({ deferDays: 0.5 }), []);
+    for (const bad of [0, -1, 91, "3", false]) {
+      assert.deepEqual(validateSettings({ deferDays: bad }).map((e) => e.path), ["deferDays"], String(bad));
+    }
+  });
+
   it("checks the Send to agent settings", () => {
     const errors = validateSettings({ agentRepos: { "a/b": 1 }, agents: { gemini: {}, codex: { model: 5 } }, agentTerminal: 3 });
     assert.deepEqual(errors.map((e) => e.path), ["agentTerminal", "agentRepos", "agents.gemini", "agents.codex"]);
@@ -150,7 +157,7 @@ describe("setPath", () => {
 describe("unknownKeys", () => {
   it("lists top-level keys that no setting uses", () => {
     assert.deepEqual(unknownKeys({ pollSeconds: 60, features: {}, "lanes[0]": "x", retiredSetting: {} }), ["lanes[0]", "retiredSetting"]);
-    assert.deepEqual(unknownKeys({ agentRepos: {}, agents: {}, agentTerminal: "iTerm" }), []);
+    assert.deepEqual(unknownKeys({ agentRepos: {}, agents: {}, agentTerminal: "iTerm", deferDays: 5 }), []);
   });
 });
 

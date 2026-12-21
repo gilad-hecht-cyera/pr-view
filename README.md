@@ -62,6 +62,7 @@ On each card:
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
 - My PRs with something to fix (changes requested, threads waiting on me, failing CI or conflicts) show ✦. See [Send to agent](#send-to-agent).
+- ⏲ on a card in Mine or Reviewing defers it. See [Defer](#defer).
 
 ## Send to agent
 
@@ -88,6 +89,12 @@ This needs macOS and a checkout for each repo in the config:
   "agentTerminal": "Terminal"
 }
 ```
+
+## Defer
+
+Click ⏲ on a card in Mine or Reviewing and pick how long: 1 day, 3 days, 1 week or 2 weeks. `deferDays` in the config sets the default (3 days), and Enter picks it. The PR moves to **Deferred**, a greyed-out section below Reviewing that is collapsed until you open it, and comes back on its own when the time is up. Click ↩ on a deferred card to bring it back early. New commits or comments don't bring it back.
+
+Deferred PRs don't count in the header, the tab title or the favicon, and they don't send browser notifications. The event log still records them, and `GET /api/prs` gives each one a `deferredUntil`. Deferrals are kept in `deferred.json` next to the config file, so they survive restarts.
 
 ## Notifications
 
@@ -128,6 +135,7 @@ Parts of the board beyond the basics can be turned off under `features`. Turn on
 | `notifications` | on      | The 🔕/🔔 button, and sending notifications to open tabs            |
 | `jira`          | on      | Jira keys on cards                                                  |
 | `sendToAgent`   | on      | ✦ on cards, the Claude/Codex switch and the dialog. Off also refuses the agent routes |
+| `defer`         | on      | The timer on cards and the Deferred section. Off puts deferred PRs back on the board and refuses the defer routes |
 
 A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
 
@@ -147,6 +155,7 @@ A lane with `"enabled": false` is kept in the config but not used: its PRs go to
 | `agentRepos`     | `{ "owner/repo": "~/path/to/checkout" }` for [Send to agent](#send-to-agent) |
 | `agents`         | `{ claude?: { model }, codex?: { model } }`, default `opus` and Codex's own default |
 | `agentTerminal`  | App that opens the agent session (default `Terminal`)          |
+| `deferDays`      | Default for [Defer](#defer), in days (default 3, at most 90)   |
 
 Event kinds: `ready`, `approved`, `changes_requested`, `ci_passed`, `ci_failed`, `review`, `comment`, `review_requested`, `removed`.
 
@@ -163,6 +172,8 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/events`              | Changes seen between polls, oldest first             |
 | `GET /api/wait`                | Blocks until a PR condition is met or can't be       |
 | `POST /api/review-request`     | `{ "pr": "<url or owner/repo#n>" }` requests my review |
+| `POST /api/defer`              | `{ "pr": "...", "days"?: 3 }` defers a PR, returns `until` |
+| `POST /api/undefer`            | `{ "pr": "..." }` brings a deferred PR back          |
 | `GET /api/settings`            | Settings, features with their state, unknown keys    |
 | `PUT /api/settings`            | Replaces the settings with the JSON body             |
 

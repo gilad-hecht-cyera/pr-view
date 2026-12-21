@@ -162,6 +162,14 @@ export function relativeTime(iso, now = Date.now()) {
   return `${Math.round(d / 30)}mo ago`;
 }
 
+export function timeUntil(iso, now = Date.now()) {
+  const m = Math.max(1, Math.round((new Date(iso).getTime() - now) / 60_000));
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}
+
 function byUpdated(a, b) {
   return b.updatedAt.localeCompare(a.updatedAt);
 }

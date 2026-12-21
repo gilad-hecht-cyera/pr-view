@@ -3,6 +3,7 @@ const label = status.querySelector("span");
 const button = document.getElementById("refresh");
 const bell = document.getElementById("notify");
 const TEAM_KEY = "pr-view:team-open";
+const DEFERRED_KEY = "pr-view:deferred-open";
 const MUTE_KEY = "pr-view:muted";
 const SEEN_KEY = "pr-view:seen";
 let fetchedAt = status.dataset.at;
@@ -27,11 +28,16 @@ function paint() {
   button.disabled = live.refreshing;
 }
 
-function restoreTeam() {
-  const team = document.querySelector("details.team");
-  if (!team) return;
-  team.open = localStorage.getItem(TEAM_KEY) === "1";
-  team.addEventListener("toggle", () => localStorage.setItem(TEAM_KEY, team.open ? "1" : "0"));
+function restoreOpen(selector, key) {
+  const group = document.querySelector(selector);
+  if (!group) return;
+  group.open = localStorage.getItem(key) === "1";
+  group.addEventListener("toggle", () => localStorage.setItem(key, group.open ? "1" : "0"));
+}
+
+function restoreGroups() {
+  restoreOpen("details.team", TEAM_KEY);
+  restoreOpen("details.deferred", DEFERRED_KEY);
 }
 
 async function swap() {
@@ -44,7 +50,8 @@ async function swap() {
     document.title = next.title;
     document.querySelector("link[rel=icon]").href = next.querySelector("link[rel=icon]").href;
     document.body.dataset.version = next.body.dataset.version;
-    restoreTeam();
+    restoreGroups();
+    scheduleWake();
     paintAgent();
   };
   if (document.startViewTransition) document.startViewTransition(apply);
@@ -301,6 +308,81 @@ function setUpAgent() {
   });
 }
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const deferMenu = document.getElementById("defer-menu");
+let deferPr = null;
+let wakeTimer = null;
+
+function scheduleWake() {
+  clearTimeout(wakeTimer);
+  const wake = document.querySelector("details.deferred")?.dataset.wake;
+  if (!wake) return;
+  const ms = Math.max(0, new Date(wake).getTime() - Date.now()) + 1000;
+  wakeTimer = setTimeout(swap, Math.min(ms, MAX_TIMER_MS));
+}
+
+async function postJson(path, payload) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? "HTTP " + res.status);
+  return body;
+}
+
+function openDeferMenu(trigger) {
+  deferPr = trigger.dataset.deferPr;
+  deferMenu.hidden = false;
+  const box = trigger.getBoundingClientRect();
+  deferMenu.style.top = window.scrollY + box.bottom + 6 + "px";
+  deferMenu.style.left = Math.max(8, window.scrollX + box.right - deferMenu.offsetWidth) + "px";
+  deferMenu.querySelector(".default").focus();
+}
+
+function closeDeferMenu() {
+  deferMenu.hidden = true;
+  deferPr = null;
+}
+
+async function changeDeferral(path, payload, done) {
+  try {
+    const body = await postJson(path, payload);
+    await swap();
+    showToast(body.key, { prefix: done, ms: 2500 });
+  } catch (err) {
+    showToast(err.message, { prefix: "Could not update: ", error: true, ms: 5000 });
+  }
+}
+
+function deferFor(choice) {
+  const pr = deferPr;
+  closeDeferMenu();
+  changeDeferral("/api/defer", { pr, days: Number(choice.dataset.deferDays) }, "Deferred for " + choice.textContent + ": ");
+}
+
+function setUpDefer() {
+  if (!deferMenu) return;
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest("[data-defer-pr]");
+    const choice = e.target.closest("[data-defer-days]");
+    const back = e.target.closest("[data-undefer-pr]");
+    if (!open && !choice && !back) {
+      if (!deferMenu.contains(e.target)) closeDeferMenu();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (open) openDeferMenu(open);
+    else if (choice) deferFor(choice);
+    else changeDeferral("/api/undefer", { pr: back.dataset.undeferPr }, "Back on the board: ");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !deferMenu.hidden) closeDeferMenu();
+  });
+}
+
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-copy]");
   if (!el) return;
@@ -320,9 +402,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && !agentDialog?.open) refreshNow();
 });
 setInterval(paint, 5000);
-restoreTeam();
+restoreGroups();
+scheduleWake();
 paintBell();
 paintAgent();
 setUpAgent();
+setUpDefer();
 connect();
 paint();

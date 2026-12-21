@@ -1,4 +1,5 @@
 import { AGENT_NAMES } from "./agent.mjs";
+import { DEFAULT_DEFER_DAYS, isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { EVENT_KINDS, prKey } from "./events.mjs";
 import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
@@ -79,14 +80,18 @@ export function cardJson(card, role) {
   return { ...core(card, role), column: card.column ?? null, ...(card.lane ? { lane: card.lane } : {}) };
 }
 
-export function boardJson(model, meta = {}) {
+export function boardJson(model, meta = {}, deferredUntil = () => null) {
+  const entry = (card, role) => {
+    const until = deferredUntil(prKey(card.pr));
+    return { ...cardJson(card, role), ...(until ? { deferredUntil: until } : {}) };
+  };
   return {
     ...meta,
     viewer: model.viewer.login,
     prs: [
-      ...model.mine.map((c) => cardJson(c, "mine")),
-      ...model.reviewing.map((c) => cardJson(c, "reviewing")),
-      ...model.team.map((c) => cardJson(c, "team")),
+      ...model.mine.map((c) => entry(c, "mine")),
+      ...model.reviewing.map((c) => entry(c, "reviewing")),
+      ...model.team.map((c) => entry(c, "team")),
     ],
   };
 }
@@ -252,10 +257,17 @@ function agentSessionRequest(body) {
   return { ref, agent: body.agent, prompt };
 }
 
-function requireSendToAgent(settings) {
-  if (!enabled(settings.current, "sendToAgent")) {
-    throw new HttpError(403, "The Send to agent feature is off: turn on features.sendToAgent in /settings");
-  }
+function deferRequest(body, defaultDays) {
+  const ref = requirePr(body.pr);
+  const days = body.days ?? defaultDays;
+  if (!isDeferDays(days)) throw new HttpError(400, `Bad days: ${days} (a number above 0 and at most ${MAX_DEFER_DAYS})`);
+  return { ref, days };
+}
+
+const NO_DEFERRALS = { until: () => null };
+
+function requireFeature(settings, key, label) {
+  if (!enabled(settings.current, key)) throw new HttpError(403, `The ${label} feature is off: turn on features.${key} in /settings`);
 }
 
 const READ_ONLY_SETTINGS = {
@@ -287,19 +299,21 @@ export function createApi({
   settings = READ_ONLY_SETTINGS,
   agentPrompt,
   launchAgent,
+  deferrals = NO_DEFERRALS,
   refreshSoon = () => {},
   nextPoll,
   now,
   pause,
   logError = console.error,
 }) {
+  const deferredUntil = (key) => (enabled(settings.current, "defer") ? deferrals.until(key) : null);
   const routes = [
     {
       method: "GET",
       path: /^\/api\/prs$/,
       async run() {
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
-        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor });
+        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferredUntil);
       },
     },
     {
@@ -378,7 +392,7 @@ export function createApi({
       method: "GET",
       path: /^\/api\/pr\/([\w.-]+)\/([\w.-]+)\/(\d+)\/agent-prompt$/,
       async run(_url, [, owner, repo, n]) {
-        requireSendToAgent(settings);
+        requireFeature(settings, "sendToAgent", "Send to agent");
         const raw = await fetchPr({ owner, repo, number: Number(n) });
         if (!raw) throw new HttpError(404, `No PR ${owner}/${repo}#${n}`);
         const detail = prDetailJson(raw);
@@ -389,10 +403,28 @@ export function createApi({
       method: "POST",
       path: /^\/api\/agent-session$/,
       async run(_url, _match, req) {
-        requireSendToAgent(settings);
+        requireFeature(settings, "sendToAgent", "Send to agent");
         const session = agentSessionRequest(await readJson(req, MAX_AGENT_SESSION_BODY));
         await launchAgent(session);
         return { key: session.ref.key, agent: session.agent };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/defer$/,
+      async run(_url, _match, req) {
+        requireFeature(settings, "defer", "Defer PRs");
+        const { ref, days } = deferRequest(await readJson(req), settings.current.deferDays ?? DEFAULT_DEFER_DAYS);
+        return { key: ref.key, until: await deferrals.defer(ref.key, days) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/undefer$/,
+      async run(_url, _match, req) {
+        requireFeature(settings, "defer", "Defer PRs");
+        const ref = requirePr((await readJson(req)).pr);
+        return { key: ref.key, wasDeferred: await deferrals.undefer(ref.key) };
       },
     },
   ];

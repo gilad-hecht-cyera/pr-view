@@ -2,6 +2,7 @@ import { watch as fsWatch } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { AGENT_NAMES } from "./agent.mjs";
+import { isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { EVENT_KINDS } from "./events.mjs";
 
 export const FEATURES = [
@@ -35,6 +36,12 @@ export const FEATURES = [
     description: "✦ on your PRs with something to fix builds a prompt from their open issues and starts Claude or Codex in your checkout, or copies the prompt.",
     default: true,
   },
+  {
+    key: "defer",
+    label: "Defer PRs",
+    description: "A timer on each card hides the PR in a Deferred section, without notifications, for a few days. Off puts deferred PRs back on the board.",
+    default: true,
+  },
 ];
 
 export const NOTIFY_ROLES = ["mine", "reviewing", "team"];
@@ -53,6 +60,7 @@ const KNOWN_KEYS = new Set([
   "agentRepos",
   "agents",
   "agentTerminal",
+  "deferDays",
 ]);
 
 export class SettingsError extends Error {
@@ -102,6 +110,9 @@ export function validateSettings(input) {
   }
   if (input.fullRefreshMinutes != null && !(typeof input.fullRefreshMinutes === "number" && input.fullRefreshMinutes >= 1)) {
     fail("fullRefreshMinutes", "must be a number of minutes, at least 1");
+  }
+  if (input.deferDays != null && !isDeferDays(input.deferDays)) {
+    fail("deferDays", `must be a number of days above 0 and at most ${MAX_DEFER_DAYS}`);
   }
   validateLanes(input.lanes, fail);
   validateNotify(input.notify, fail);

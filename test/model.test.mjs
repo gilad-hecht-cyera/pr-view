@@ -10,6 +10,7 @@ import {
   parseTitle,
   relativeTime,
   reviewers,
+  timeUntil,
 } from "../src/model.mjs";
 import { favicon, render } from "../src/render.mjs";
 import { bot, ME, pr, review, user } from "./fixtures.mjs";
@@ -179,6 +180,15 @@ describe("helpers", () => {
     assert.equal(relativeTime("2026-12-03T11:15:00Z", now), "45m ago");
     assert.equal(relativeTime("2026-12-03T07:00:00Z", now), "5h ago");
     assert.equal(relativeTime("2026-11-30T12:00:00Z", now), "3d ago");
+  });
+
+  it("formats time left, in hours up to two days", () => {
+    const now = Date.parse("2026-12-03T12:00:00Z");
+    assert.equal(timeUntil("2026-12-03T12:00:10Z", now), "1m");
+    assert.equal(timeUntil("2026-12-03T11:00:00Z", now), "1m");
+    assert.equal(timeUntil("2026-12-03T12:45:00Z", now), "45m");
+    assert.equal(timeUntil("2026-12-04T12:00:00Z", now), "24h");
+    assert.equal(timeUntil("2026-12-06T12:00:00Z", now), "3d");
   });
 });
 

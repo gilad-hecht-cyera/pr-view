@@ -8,6 +8,7 @@ import { buildAgentPrompt, collectFailures, launchAgentSession, repoDir } from "
 import { createApi, refusalReason } from "../src/api.mjs";
 import { loadAssets, serveAsset } from "../src/assets.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
+import { createDeferrals, splitDeferred } from "../src/defer.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
@@ -106,6 +107,9 @@ async function serve() {
   const token = resolveToken();
   const settings = await openSettings(values.config);
   const config = () => settings.current;
+  const deferrals = createDeferrals({ path: resolve(dirname(values.config), "deferred.json") });
+  await deferrals.load();
+  const deferredUntil = (key) => (enabled(config(), "defer") ? deferrals.until(key) : null);
   const clients = new Set();
   let tracker = createTracker();
   const events = createEventLog();
@@ -113,7 +117,10 @@ async function serve() {
   const notifications = (after) => {
     if (!enabled(config(), "notifications")) return [];
     const notify = config().notify ?? DEFAULT_NOTIFY;
-    return events.since(after).filter((e) => shouldNotify(e, notify)).map((e) => ({ boot, ...e, ...describe(e) }));
+    return events
+      .since(after)
+      .filter((e) => shouldNotify(e, notify, deferredUntil))
+      .map((e) => ({ boot, ...e, ...describe(e) }));
   };
   const sendNotification = (res, n) => res.write(`event: notify\ndata: ${JSON.stringify(n)}\n\n`);
   let model = null;
@@ -201,6 +208,7 @@ async function serve() {
     requestReview: (ref) => requestReview({ token, ...ref }),
     settings,
     ...agentDeps(token, config),
+    deferrals,
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();
@@ -226,7 +234,7 @@ async function serve() {
       if (await api(req, res, url)) return;
       if (req.method === "GET" && url.pathname === "/") {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
-        const html = render(currentModel(), config(), {
+        const html = render(splitDeferred(currentModel(), deferredUntil), config(), {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });

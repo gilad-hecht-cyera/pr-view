@@ -453,6 +453,76 @@ describe("createApi", () => {
     }
   });
 
+  it("defers a PR and brings it back through JSON POSTs", async () => {
+    const calls = [];
+    const deferrals = {
+      until: () => null,
+      defer: async (key, days) => (calls.push(["defer", key, days]), "2026-12-23T00:00:00.000Z"),
+      undefer: async (key) => (calls.push(["undefer", key]), true),
+    };
+    const api = await serve(deps({ deferrals }));
+    const post = (path, body, type = "application/json") =>
+      api.get(path, { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) });
+    try {
+      assert.deepEqual(await post("/api/defer", { pr: "o/r#1" }), { status: 200, body: { key: "o/r#1", until: "2026-12-23T00:00:00.000Z" } });
+      assert.equal((await post("/api/defer", { pr: "o/r#2", days: 14 })).status, 200);
+      for (const days of [0, -1, 91, "3", "soon"]) assert.equal((await post("/api/defer", { pr: "o/r#1", days })).status, 400, String(days));
+      assert.equal((await post("/api/defer", { pr: "nope" })).status, 400);
+      assert.equal((await post("/api/defer", { pr: "o/r#1" }, "text/plain")).status, 415);
+      const back = await post("/api/undefer", { pr: "https://github.com/o/r/pull/1" });
+      assert.deepEqual(back, { status: 200, body: { key: "o/r#1", wasDeferred: true } });
+      assert.deepEqual(calls, [["defer", "o/r#1", 3], ["defer", "o/r#2", 14], ["undefer", "o/r#1"]]);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("defers for the deferDays in the current settings", async () => {
+    const calls = [];
+    const deferrals = { until: () => null, defer: async (key, days) => (calls.push(days), "2026-12-27T00:00:00.000Z") };
+    const settings = { path: "c.json", current: { deferDays: 7 } };
+    const api = await serve(deps({ deferrals, settings }));
+    try {
+      const res = await api.get("/api/defer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pr: "o/r#1" }) });
+      assert.equal(res.status, 200);
+      assert.deepEqual(calls, [7]);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("marks deferred PRs on the board", async () => {
+    const key = `o/r#${model.mine[0].pr.number}`;
+    const until = (k) => (k === key ? "2026-12-23T00:00:00.000Z" : null);
+    const deferredApi = await serve(deps({ deferrals: { until } }));
+    const plainApi = await serve(deps());
+    try {
+      assert.equal((await deferredApi.get("/api/prs")).body.prs[0].deferredUntil, "2026-12-23T00:00:00.000Z");
+      assert.equal("deferredUntil" in (await plainApi.get("/api/prs")).body.prs[0], false);
+    } finally {
+      deferredApi.close();
+      plainApi.close();
+    }
+  });
+
+  it("refuses the defer routes and shows nothing deferred when Defer PRs is off", async () => {
+    let calls = 0;
+    const key = `o/r#${model.mine[0].pr.number}`;
+    const deferrals = { until: (k) => (k === key ? "2026-12-23T00:00:00.000Z" : null), defer: async () => calls++, undefer: async () => calls++ };
+    const settings = { path: "c.json", current: { features: { defer: false } } };
+    const api = await serve(deps({ deferrals, settings }));
+    const post = (path) => api.get(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pr: "o/r#1" }) });
+    try {
+      const [defer, undefer] = [await post("/api/defer"), await post("/api/undefer")];
+      assert.deepEqual([defer.status, undefer.status], [403, 403]);
+      assert.match(defer.body.error, /features\.defer/);
+      assert.equal(calls, 0);
+      assert.equal("deferredUntil" in (await api.get("/api/prs")).body.prs[0], false);
+    } finally {
+      api.close();
+    }
+  });
+
   it("refuses to add a PR when the Add PR feature is off", async () => {
     let calls = 0;
     const settings = { path: "c.json", current: { features: { addPr: false } } };
