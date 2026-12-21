@@ -4,7 +4,7 @@ import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { FEATURES } from "../src/settings.mjs";
 import { renderSettings } from "../src/settings-page.mjs";
-import { ME, pr, user, viewer } from "./fixtures.mjs";
+import { ME, pr, rollup, user, viewer } from "./fixtures.mjs";
 
 const scripts = (html) => [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
 const styles = (html) => [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
@@ -96,5 +96,46 @@ describe("renderSettings", () => {
     const empty = renderSettings({});
     assert.match(empty, /data-path="defaultLane"[^>]*value=""/);
     assert.match(empty, /data-notify-role="mine" data-notify-kind="ready" [^>]*checked>/);
+  });
+});
+
+describe("send to agent", () => {
+  const mine = (overrides) => pr({ author: user(ME), ...overrides });
+  const cards = {
+    green: mine(),
+    changesRequested: mine({ reviewDecision: "CHANGES_REQUESTED" }),
+    failing: mine({ commits: rollup("FAILURE") }),
+    conflicting: mine({ mergeable: "CONFLICTING" }),
+    draftFailing: mine({ isDraft: true, commits: rollup("FAILURE") }),
+  };
+  const reviewing = pr({ commits: rollup("FAILURE"), reviewRequests: { nodes: [{ requestedReviewer: user(ME) }] } });
+  const results = { mine: Object.values(cards), requested: [reviewing] };
+  const html = render(buildModel({ viewer, results }), { agents: { codex: { model: "gpt-x" } } });
+  const hasButton = (p) => html.includes(`data-agent-pr="o/r#${p.number}"`);
+
+  it("puts the agent icon only on my cards with something to fix", () => {
+    assert.equal(hasButton(cards.green), false);
+    assert.equal(hasButton(cards.changesRequested), true);
+    assert.equal(hasButton(cards.failing), true);
+    assert.equal(hasButton(cards.conflicting), true);
+    assert.equal(hasButton(cards.draftFailing), true);
+    assert.equal(hasButton(reviewing), false);
+  });
+
+  it("offers Copy prompt next to Send, for people without either CLI", () => {
+    assert.match(html, /<button type="button" id="agent-copy">Copy prompt<\/button><button type="button" id="agent-send" class="primary">Send<\/button>/);
+  });
+
+  it("offers Claude and Codex in the header with their models", () => {
+    assert.match(html, /data-agent-choice="claude" data-model="opus"/);
+    assert.match(html, /data-agent-choice="codex" data-model="gpt-x"/);
+    const defaults = render(buildModel({ viewer, results }));
+    assert.match(defaults, /data-agent-choice="codex" data-model="Codex default"/);
+  });
+
+  it("leaves out ✦, the agent switch and the dialog when sendToAgent is off", () => {
+    const off = render(buildModel({ viewer, results }), { features: { sendToAgent: false } });
+    assert.doesNotMatch(off, /data-agent-pr=|data-agent-choice=|id="agent-dialog"|sends the PR's issues to an agent/);
+    assert.match(html, /id="agent-dialog"/);
   });
 });

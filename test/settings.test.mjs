@@ -71,6 +71,11 @@ describe("validateSettings", () => {
     assert.deepEqual(validateSettings(full), []);
   });
 
+  it("checks the Send to agent settings", () => {
+    const errors = validateSettings({ agentRepos: { "a/b": 1 }, agents: { gemini: {}, codex: { model: 5 } }, agentTerminal: 3 });
+    assert.deepEqual(errors.map((e) => e.path), ["agentTerminal", "agentRepos", "agents.gemini", "agents.codex"]);
+  });
+
   it("names the path of every bad value", () => {
     const errors = validateSettings({
       defaultLane: 3,
@@ -144,7 +149,8 @@ describe("setPath", () => {
 
 describe("unknownKeys", () => {
   it("lists top-level keys that no setting uses", () => {
-    assert.deepEqual(unknownKeys({ pollSeconds: 60, features: {}, "lanes[0]": "x", agentRepos: {} }), ["lanes[0]", "agentRepos"]);
+    assert.deepEqual(unknownKeys({ pollSeconds: 60, features: {}, "lanes[0]": "x", retiredSetting: {} }), ["lanes[0]", "retiredSetting"]);
+    assert.deepEqual(unknownKeys({ agentRepos: {}, agents: {}, agentTerminal: "iTerm" }), []);
   });
 });
 

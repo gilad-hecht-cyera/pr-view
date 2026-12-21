@@ -4,11 +4,12 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { buildAgentPrompt, collectFailures, launchAgentSession, repoDir } from "../src/agent.mjs";
 import { createApi, refusalReason } from "../src/api.mjs";
 import { loadAssets, serveAsset } from "../src/assets.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
-import { createDashboardFetcher, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
+import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { enabled, openSettings } from "../src/settings.mjs";
@@ -78,6 +79,27 @@ function sendHtml(res, html) {
       "content-security-policy": CONTENT_SECURITY_POLICY,
     })
     .end(html);
+}
+
+function agentDeps(token, config) {
+  return {
+    agentPrompt: async (detail) => {
+      const [owner, repo] = detail.repo.split("/");
+      const failures = await collectFailures(detail, (jobId) => fetchJobLog({ token, owner, repo, jobId }));
+      return buildAgentPrompt(detail, failures);
+    },
+    launchAgent: ({ ref, agent, prompt }) => {
+      const { agentRepos, agents, agentTerminal } = config();
+      return launchAgentSession({
+        agent,
+        prompt,
+        cwd: repoDir(agentRepos, `${ref.owner}/${ref.repo}`),
+        model: agents?.[agent]?.model,
+        sessionName: `PR ${ref.repo}#${ref.number}`,
+        terminal: agentTerminal,
+      });
+    },
+  };
 }
 
 async function serve() {
@@ -178,6 +200,7 @@ async function serve() {
     fetchPr: (ref) => fetchPr({ token, ...ref }),
     requestReview: (ref) => requestReview({ token, ...ref }),
     settings,
+    ...agentDeps(token, config),
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();

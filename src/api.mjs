@@ -1,3 +1,4 @@
+import { AGENT_NAMES } from "./agent.mjs";
 import { EVENT_KINDS, prKey } from "./events.mjs";
 import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
@@ -212,8 +213,9 @@ function waitOptions(q) {
 }
 
 const MAX_BODY = 16 * 1024;
+const MAX_AGENT_SESSION_BODY = 256 * 1024;
 
-async function readJson(req) {
+async function readJson(req, maxBytes = MAX_BODY) {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(415, "Send the body as application/json");
   }
@@ -221,7 +223,7 @@ async function readJson(req) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, "Body too large");
+    if (size > maxBytes) throw new HttpError(413, "Body too large");
     chunks.push(chunk);
   }
   try {
@@ -240,6 +242,20 @@ function requirePr(input) {
   const ref = parsePrRef(input);
   if (!ref) throw new HttpError(400, `Not a PR reference: ${input} (use a URL or owner/repo#123)`);
   return ref;
+}
+
+function agentSessionRequest(body) {
+  const ref = requirePr(body.pr);
+  if (!AGENT_NAMES.includes(body.agent)) throw new HttpError(400, `Bad agent: ${body.agent} (one of ${AGENT_NAMES.join(", ")})`);
+  const prompt = String(body.prompt ?? "").trim();
+  if (!prompt) throw new HttpError(400, "The prompt is empty");
+  return { ref, agent: body.agent, prompt };
+}
+
+function requireSendToAgent(settings) {
+  if (!enabled(settings.current, "sendToAgent")) {
+    throw new HttpError(403, "The Send to agent feature is off: turn on features.sendToAgent in /settings");
+  }
 }
 
 const READ_ONLY_SETTINGS = {
@@ -269,6 +285,8 @@ export function createApi({
   fetchPr,
   requestReview,
   settings = READ_ONLY_SETTINGS,
+  agentPrompt,
+  launchAgent,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -354,6 +372,27 @@ export function createApi({
       async run(_url, _match, req) {
         await settings.save(await readJson(req));
         return settingsJson(settings);
+      },
+    },
+    {
+      method: "GET",
+      path: /^\/api\/pr\/([\w.-]+)\/([\w.-]+)\/(\d+)\/agent-prompt$/,
+      async run(_url, [, owner, repo, n]) {
+        requireSendToAgent(settings);
+        const raw = await fetchPr({ owner, repo, number: Number(n) });
+        if (!raw) throw new HttpError(404, `No PR ${owner}/${repo}#${n}`);
+        const detail = prDetailJson(raw);
+        return { key: detail.key, prompt: await agentPrompt(detail) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/agent-session$/,
+      async run(_url, _match, req) {
+        requireSendToAgent(settings);
+        const session = agentSessionRequest(await readJson(req, MAX_AGENT_SESSION_BODY));
+        await launchAgent(session);
+        return { key: session.ref.key, agent: session.agent };
       },
     },
   ];

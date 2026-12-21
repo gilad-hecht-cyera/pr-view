@@ -1,6 +1,7 @@
 import { watch as fsWatch } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { AGENT_NAMES } from "./agent.mjs";
 import { EVENT_KINDS } from "./events.mjs";
 
 export const FEATURES = [
@@ -28,6 +29,12 @@ export const FEATURES = [
     description: "Show the Jira key from the title or branch on each card, with a link when the Jira URL is set.",
     default: true,
   },
+  {
+    key: "sendToAgent",
+    label: "Send to agent",
+    description: "✦ on your PRs with something to fix builds a prompt from their open issues and starts Claude or Codex in your checkout, or copies the prompt.",
+    default: true,
+  },
 ];
 
 export const NOTIFY_ROLES = ["mine", "reviewing", "team"];
@@ -43,6 +50,9 @@ const KNOWN_KEYS = new Set([
   "fullRefreshMinutes",
   "notify",
   "features",
+  "agentRepos",
+  "agents",
+  "agentTerminal",
 ]);
 
 export class SettingsError extends Error {
@@ -80,6 +90,7 @@ export function validateSettings(input) {
   optionalString("defaultLane");
   optionalString("extraQualifiers");
   optionalString("jiraBaseUrl");
+  optionalString("agentTerminal");
   if (typeof input.jiraBaseUrl === "string" && input.jiraBaseUrl && !/^https?:\/\/\S+$/.test(input.jiraBaseUrl)) {
     fail("jiraBaseUrl", "must start with https:// or http://");
   }
@@ -95,7 +106,25 @@ export function validateSettings(input) {
   validateLanes(input.lanes, fail);
   validateNotify(input.notify, fail);
   validateFeatures(input.features, fail);
+  validateAgentRepos(input.agentRepos, fail);
+  validateAgents(input.agents, fail);
   return errors;
+}
+
+function validateAgentRepos(repos, fail) {
+  if (repos == null) return;
+  if (!isObject(repos) || !Object.values(repos).every((dir) => typeof dir === "string")) {
+    fail("agentRepos", 'must map "owner/repo" to the path of your checkout');
+  }
+}
+
+function validateAgents(agents, fail) {
+  if (agents == null) return;
+  if (!isObject(agents)) return fail("agents", "must be an object");
+  for (const [name, agent] of Object.entries(agents)) {
+    if (!AGENT_NAMES.includes(name)) fail(`agents.${name}`, `is not an agent (one of ${AGENT_NAMES.join(", ")})`);
+    else if (!isObject(agent) || (agent.model != null && typeof agent.model !== "string")) fail(`agents.${name}`, "must be { model }");
+  }
 }
 
 function validateLanes(lanes, fail) {

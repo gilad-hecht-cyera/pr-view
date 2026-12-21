@@ -1,3 +1,5 @@
+import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
+import { prKey } from "./events.mjs";
 import { relativeTime } from "./model.mjs";
 import { enabled } from "./settings.mjs";
 
@@ -75,6 +77,30 @@ function jiraChip(key, config) {
   return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
 }
 
+function needsAgent(c) {
+  return c.column === "attention" || c.ci === "fail" || c.pr.mergeable === "CONFLICTING";
+}
+
+function agentButton(pr) {
+  return `<button type="button" class="agent-go" data-agent-pr="${esc(prKey(pr))}" title="Send to agent" aria-label="Send to agent">✦</button>`;
+}
+
+function agentModel(config, agent) {
+  return config.agents?.[agent]?.model ?? DEFAULT_AGENT_MODELS[agent] ?? "Codex default";
+}
+
+function agentSwitch(config) {
+  const choice = (agent, label) =>
+    `<button type="button" data-agent-choice="${agent}" data-model="${esc(agentModel(config, agent))}" title="${esc(agentModel(config, agent))}">${label}</button>`;
+  return `<span class="agent-pick" title="Agent for the ✦ button on your cards">✦${choice("claude", "Claude")}${choice("codex", "Codex")}</span>`;
+}
+
+const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labelledby="agent-title">
+  <header><b id="agent-title">Send to agent</b><span id="agent-pr" class="agent-pr"></span><span class="spacer"></span><span id="agent-model" class="agent-model"></span></header>
+  <textarea id="agent-prompt" spellcheck="false" aria-label="Prompt"></textarea>
+  <footer><span id="agent-note" class="agent-note">Edit the prompt if you like. ⌘↵ sends.</span><span class="spacer"></span><button type="button" id="agent-cancel">Cancel</button><button type="button" id="agent-copy">Copy prompt</button><button type="button" id="agent-send" class="primary">Send</button></footer>
+</dialog>`;
+
 function card(c, { config, viewer, kind }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
@@ -108,6 +134,7 @@ function card(c, { config, viewer, kind }) {
     <span class="spacer"></span>
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
+    ${kind === "mine" && needsAgent(c) && enabled(config, "sendToAgent") ? agentButton(pr) : ""}
   </div>
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
@@ -199,7 +226,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   <a class="me-link" href="/settings" title="Settings and features"><img class="me" src="${esc(viewer.avatarUrl)}" alt="Settings" referrerpolicy="no-referrer"><span class="me-gear" aria-hidden="true">⚙</span></a>
   <div>
     <h1>PReView</h1>
-    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button>${enabled(config, "notifications") ? `<button id="notify" class="refresh bell" type="button" hidden>🔕</button>` : ""}</p>
+    <p class="sub">@${esc(viewer.login)} · <span id="status" class="status" data-at="${esc(generatedAt.toISOString())}" title="Last fetched ${esc(stamp)}"><i></i><span>updated ${esc(stamp)}</span></span><button id="refresh" class="refresh" type="button" title="Refresh now (r)">↻</button>${enabled(config, "notifications") ? `<button id="notify" class="refresh bell" type="button" hidden>🔕</button>` : ""}${enabled(config, "sendToAgent") ? agentSwitch(config) : ""}</p>
   </div>
   <span class="spacer"></span>
   ${enabled(config, "addPr") ? ADD_PR_FORM : ""}
@@ -229,13 +256,15 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
   }
 </main>
 
+${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
+
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
   <span><span class="av av-sm st-changes_requested demo"></span>changes requested</span>
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>

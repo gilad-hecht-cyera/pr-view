@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDashboardFetcher, DETAILS_QUERY, requestReview, resolveToken } from "../src/github.mjs";
+import { createDashboardFetcher, DETAILS_QUERY, fetchJobLog, requestReview, resolveToken } from "../src/github.mjs";
 
 const reply = (status, body) => async (url, init) => ({ ok: status < 400, status, json: async () => body, url, init });
 
@@ -71,6 +71,38 @@ describe("requestReview", () => {
   it("fails when GitHub accepts the call but does not add me", async () => {
     const fetchImpl = reply(201, { requested_reviewers: [{ login: "someone" }] });
     await assert.rejects(requestReview({ ...ref, fetchImpl }), { status: 422, message: /did not add me/ });
+  });
+});
+
+describe("fetchJobLog", () => {
+  const response = (status, { location, text = "" } = {}) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (name === "location" ? location : null) },
+    text: async () => text,
+  });
+
+  it("follows GitHub's redirect to the log without sending the token there", async () => {
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push({ url, init });
+      return seen.length === 1 ? response(302, { location: "https://logs.example/signed" }) : response(200, { text: "the log" });
+    };
+    assert.equal(await fetchJobLog({ token: "tok", owner: "o", repo: "r", jobId: "22", fetchImpl }), "the log");
+    assert.equal(seen[0].url, "https://api.github.com/repos/o/r/actions/jobs/22/logs");
+    assert.equal(seen[0].init.headers.authorization, "bearer tok");
+    assert.equal(seen[0].init.redirect, "manual");
+    assert.equal(seen[1].url, "https://logs.example/signed");
+    assert.equal(seen[1].init?.headers?.authorization, undefined);
+  });
+
+  it("reports GitHub's status when the log is not available", async () => {
+    await assert.rejects(fetchJobLog({ token: "t", owner: "o", repo: "r", jobId: "1", fetchImpl: async () => response(403) }), {
+      status: 403,
+      message: /GitHub API 403/,
+    });
+    const goneLog = async (url) => (url.includes("api.github.com") ? response(302, { location: "https://logs.example/x" }) : response(404));
+    await assert.rejects(fetchJobLog({ token: "t", owner: "o", repo: "r", jobId: "1", fetchImpl: goneLog }), { status: 404 });
   });
 });
 
