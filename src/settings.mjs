@@ -4,6 +4,7 @@ import { basename, dirname } from "node:path";
 import { AGENT_NAMES } from "./agent.mjs";
 import { isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { EVENT_KINDS } from "./events.mjs";
+import { RULE_KEYS } from "./model.mjs";
 
 export const FEATURES = [
   {
@@ -48,9 +49,16 @@ export const FEATURES = [
     description: "Keep each stack of your PRs together in its column, base on top, with an arrow from each base to the PR stacked on it.",
     default: true,
   },
+  {
+    key: "customRows",
+    label: "Custom rows",
+    description: "Your own rows on the board, filled by filters and by dragging cards onto them. Drag a row's title to move the row. Off puts their PRs back.",
+    default: true,
+  },
 ];
 
 export const NOTIFY_ROLES = ["mine", "reviewing", "team"];
+export const BUILTIN_ROWS = ["mine", "reviewing", "deferred", "team"];
 const LANE_KEYS = new Set(["name", "color", "branch", "label", "base", "enabled"]);
 const COLOR = /^#[0-9a-f]{3,8}$/i;
 const KNOWN_KEYS = new Set([
@@ -67,6 +75,7 @@ const KNOWN_KEYS = new Set([
   "agents",
   "agentTerminal",
   "deferDays",
+  "rows",
 ]);
 
 export class SettingsError extends Error {
@@ -89,6 +98,25 @@ export function featureList(config) {
 
 export function activeLanes(config) {
   return (config.lanes ?? []).filter((lane) => lane.enabled !== false);
+}
+
+export function boardRows(config) {
+  const listed = config.rows ?? [];
+  const missing = BUILTIN_ROWS.filter((id) => !listed.includes(id));
+  return [...missing, ...listed];
+}
+
+export const rowId = (row) => (typeof row === "string" ? row : row.name);
+
+export function customRows(config) {
+  return boardRows(config).filter((row) => typeof row !== "string");
+}
+
+export function moveRow(rows, id, beforeId) {
+  const moving = rows.find((row) => rowId(row) === id);
+  const rest = rows.filter((row) => row !== moving);
+  const at = beforeId == null ? rest.length : rest.findIndex((row) => rowId(row) === beforeId);
+  return [...rest.slice(0, at), moving, ...rest.slice(at)];
 }
 
 const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
@@ -121,6 +149,7 @@ export function validateSettings(input) {
     fail("deferDays", `must be a number of days above 0 and at most ${MAX_DEFER_DAYS}`);
   }
   validateLanes(input.lanes, fail);
+  validateRows(input.rows, fail);
   validateNotify(input.notify, fail);
   validateFeatures(input.features, fail);
   validateAgentRepos(input.agentRepos, fail);
@@ -161,6 +190,34 @@ function validateLanes(lanes, fail) {
     if (lane.enabled != null && typeof lane.enabled !== "boolean") fail(`${at}.enabled`, "must be true or false");
     for (const key of Object.keys(lane)) if (!LANE_KEYS.has(key)) fail(`${at}.${key}`, "is not a lane setting");
   });
+}
+
+function validateRows(rows, fail) {
+  if (rows == null) return;
+  if (!Array.isArray(rows)) return fail("rows", "must be a list");
+  const seen = new Set();
+  rows.forEach((row, index) => {
+    const at = `rows[${index}]`;
+    if (typeof row === "string") validateBuiltinRow(row, at, seen, fail);
+    else validateCustomRow(row, at, seen, fail);
+    if (typeof row === "string" || isObject(row)) seen.add(rowId(row));
+  });
+}
+
+function validateBuiltinRow(id, at, seen, fail) {
+  if (!BUILTIN_ROWS.includes(id)) fail(at, `is not a built-in row (one of ${BUILTIN_ROWS.join(", ")}); a custom row is { "name": ... }`);
+  else if (seen.has(id)) fail(at, `"${id}" is listed twice`);
+}
+
+function validateCustomRow(row, at, seen, fail) {
+  if (!isObject(row)) return fail(at, "must be a built-in row's name or { name, ...filters }");
+  if (typeof row.name !== "string" || !row.name.trim()) fail(`${at}.name`, "is required");
+  else if (BUILTIN_ROWS.includes(row.name)) fail(`${at}.name`, `"${row.name}" is the name of a built-in row`);
+  else if (seen.has(row.name)) fail(`${at}.name`, `"${row.name}" is used twice`);
+  for (const key of RULE_KEYS) {
+    if (row[key] != null && typeof row[key] !== "string") fail(`${at}.${key}`, "must be text");
+  }
+  for (const key of Object.keys(row)) if (key !== "name" && !RULE_KEYS.includes(key)) fail(`${at}.${key}`, "is not a row setting");
 }
 
 function validateNotify(notify, fail) {

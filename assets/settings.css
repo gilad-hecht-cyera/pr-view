@@ -45,3 +45,5 @@
 .save-note.ok { color: var(--ok); }
 .save-note.error { color: var(--bad); font-weight: 600; }
 .errors { margin: 0; padding: 10px 14px 10px 30px; border: 1px solid var(--bad); border-radius: 12px; color: var(--bad); font: 12px var(--mono); }
+.board-rows td.hint { padding-left: 6px; }
+.board-rows b { font-size: 13px; }

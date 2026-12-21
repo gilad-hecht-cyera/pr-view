@@ -1,6 +1,7 @@
 const data = JSON.parse(document.getElementById("settings-data").textContent);
 let saved = data.settings;
 const lanesBody = document.getElementById("lanes");
+const rowsBody = document.getElementById("rows");
 const errorsList = document.getElementById("errors");
 const note = document.getElementById("save-note");
 const saveButton = document.getElementById("save");
@@ -49,6 +50,22 @@ function lanes(next) {
   if (list.length || next.lanes) next.lanes = list;
 }
 
+function customRow(entry, index) {
+  const row = {};
+  for (const field of entry.querySelectorAll("[data-row-field]")) {
+    field.dataset.path = "rows[" + index + "]." + field.dataset.rowField;
+    const value = field.value.trim();
+    if (value || field.dataset.rowField === "name") row[field.dataset.rowField] = value;
+  }
+  return row;
+}
+
+function rows(next) {
+  const entries = [...rowsBody.querySelectorAll(".board-row")];
+  const list = entries.map((entry, index) => entry.dataset.builtin ?? customRow(entry, index));
+  if (!same(list, data.defaultRows) || next.rows) next.rows = list;
+}
+
 function notify(next) {
   const out = {};
   for (const box of document.querySelectorAll("[data-notify-kind]")) {
@@ -62,6 +79,7 @@ function collect() {
   const next = structuredClone(saved);
   features(next);
   setText(next, "defaultLane");
+  rows(next);
   lanes(next);
   const labels = input("hideLabels").value.split(",").map((s) => s.trim()).filter(Boolean);
   if (labels.length || next.hideLabels) next.hideLabels = labels;
@@ -116,6 +134,16 @@ async function save() {
   }
 }
 
+document.getElementById("add-row").addEventListener("click", () => {
+  rowsBody.append(document.getElementById("row-template").content.cloneNode(true));
+  rowsBody.lastElementChild.querySelector('[data-row-field="name"]').focus();
+});
+rowsBody.addEventListener("click", (e) => {
+  if (e.target.closest("[data-row-remove]")) {
+    e.target.closest(".board-row").remove();
+    showNote("Unsaved changes");
+  }
+});
 document.getElementById("add-lane").addEventListener("click", () => {
   lanesBody.append(document.getElementById("lane-template").content.cloneNode(true));
   lanesBody.lastElementChild.querySelector('[data-lane="name"]').focus();

@@ -1,7 +1,8 @@
 import { AGENT_NAMES } from "./agent.mjs";
 import { DEFAULT_DEFER_DAYS, isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { EVENT_KINDS, prKey } from "./events.mjs";
-import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
+import { rowsByKey } from "./moves.mjs";
+import { boardRows, customRows, enabled, featureList, moveRow, NOTIFY_ROLES, rowId, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
 
@@ -80,10 +81,11 @@ export function cardJson(card, role) {
   return { ...core(card, role), column: card.column ?? null, ...(card.lane ? { lane: card.lane } : {}) };
 }
 
-export function boardJson(model, meta = {}, deferredUntil = () => null) {
+export function boardJson(model, meta = {}, deferredUntil = () => null, rowOf = () => null) {
   const entry = (card, role) => {
     const until = deferredUntil(prKey(card.pr));
-    return { ...cardJson(card, role), ...(until ? { deferredUntil: until } : {}) };
+    const row = rowOf(prKey(card.pr));
+    return { ...cardJson(card, role), ...(until ? { deferredUntil: until } : {}), ...(row ? { row } : {}) };
   };
   return {
     ...meta,
@@ -265,6 +267,24 @@ function deferRequest(body, defaultDays) {
 }
 
 const NO_DEFERRALS = { until: () => null };
+const NO_MOVES = { movedTo: () => undefined };
+
+function moveRequest(body, config) {
+  const ref = requirePr(body.pr);
+  const isKnownRow = body.row === null || customRows(config).some((row) => row.name === body.row);
+  if (!isKnownRow) throw new HttpError(400, `Bad row: ${body.row} (a custom row's name, or null to put the PR back)`);
+  return { ref, row: body.row };
+}
+
+function rowMoveRequest(body, config) {
+  const ids = boardRows(config).map(rowId);
+  if (!ids.includes(body.row)) throw new HttpError(400, `Bad row: ${body.row} (one of ${ids.join(", ")})`);
+  const before = body.before ?? null;
+  if (before !== null && (!ids.includes(before) || before === body.row)) {
+    throw new HttpError(400, `Bad before: ${before} (another row, or null for the bottom)`);
+  }
+  return { row: body.row, before };
+}
 
 function requireFeature(settings, key, label) {
   if (!enabled(settings.current, key)) throw new HttpError(403, `The ${label} feature is off: turn on features.${key} in /settings`);
@@ -300,6 +320,7 @@ export function createApi({
   agentPrompt,
   launchAgent,
   deferrals = NO_DEFERRALS,
+  moves = NO_MOVES,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -307,13 +328,18 @@ export function createApi({
   logError = console.error,
 }) {
   const deferredUntil = (key) => (enabled(settings.current, "defer") ? deferrals.until(key) : null);
+  const rowOfIn = (model) => {
+    const rows = rowsByKey(model, moves.movedTo, settings.current);
+    return (key) => rows.get(key) ?? null;
+  };
   const routes = [
     {
       method: "GET",
       path: /^\/api\/prs$/,
       async run() {
         if (!(await store.ready())) throw new HttpError(503, store.state.error ?? "no data yet");
-        return boardJson(currentModel(), { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferredUntil);
+        const model = currentModel();
+        return boardJson(model, { fetchedAt: store.state.fetchedAt, boot, cursor: events.cursor }, deferredUntil, rowOfIn(model));
       },
     },
     {
@@ -425,6 +451,26 @@ export function createApi({
         requireFeature(settings, "defer", "Defer PRs");
         const ref = requirePr((await readJson(req)).pr);
         return { key: ref.key, wasDeferred: await deferrals.undefer(ref.key) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/move$/,
+      async run(_url, _match, req) {
+        requireFeature(settings, "customRows", "Custom rows");
+        const { ref, row } = moveRequest(await readJson(req), settings.current);
+        return { key: ref.key, row: await moves.move(ref.key, row) };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/rows\/move$/,
+      async run(_url, _match, req) {
+        requireFeature(settings, "customRows", "Custom rows");
+        const { row, before } = rowMoveRequest(await readJson(req), settings.current);
+        const rows = moveRow(boardRows(settings.current), row, before);
+        await settings.save({ ...settings.current, rows });
+        return { rows: rows.map(rowId) };
       },
     },
   ];

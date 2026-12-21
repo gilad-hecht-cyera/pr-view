@@ -1,8 +1,8 @@
 import { DEFAULT_AGENT_MODELS } from "./agent.mjs";
 import { DEFAULT_DEFER_DAYS, deferPresets } from "./defer.mjs";
 import { prKey } from "./events.mjs";
-import { relativeTime, timeUntil } from "./model.mjs";
-import { enabled } from "./settings.mjs";
+import { relativeTime, RULE_KEYS, timeUntil } from "./model.mjs";
+import { boardRows, enabled } from "./settings.mjs";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -19,6 +19,8 @@ const REVIEW_COLUMNS = [
   { id: "rereview", name: "Re-review", hint: "New commits or re-requested" },
   { id: "done", name: "Reviewed", hint: "Nothing new since your review" },
 ];
+
+const COLUMN_NAMES = Object.fromEntries([...MINE_COLUMNS, ...REVIEW_COLUMNS].map((col) => [col.id, col.name]));
 
 const STATE_LABEL = {
   APPROVED: "approved",
@@ -104,6 +106,8 @@ const AGENT_DIALOG = `<dialog id="agent-dialog" class="agent-dialog" aria-labell
 
 const STACK_LINKS = `<svg class="stack-links" aria-hidden="true"><defs><marker id="stack-head" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs><g></g></svg>`;
 
+const GRIP_ICON = `<svg class="grip" viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg>`;
+
 const TIMER_ICON = `<svg class="timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9.5" r="5.25"/><path d="M8 9.5V6.75M6.25 1.75h3.5M8 1.75v2.5M12.4 4.6l1.1-1.1"/></svg>`;
 
 function deferButton(pr) {
@@ -133,7 +137,7 @@ function deferMenu(config) {
   return `<div id="defer-menu" class="defer-menu" role="menu" aria-label="Defer for" hidden><span>Defer for</span>${choices.join("")}</div>`;
 }
 
-function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
+function card(c, { config, viewer, kind, until, now, isUnderBase = false, isInCustomRow = false }) {
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
   const labels = (pr.labels?.nodes ?? [])
@@ -149,6 +153,7 @@ function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
     ? `<span class="ci ci-${c.ci}" title="CI ${c.ci === "pass" ? "passing" : c.ci === "fail" ? "failing" : "running"}"></span>`
     : "";
   const meta = [
+    isInCustomRow ? `<span class="col-chip">${esc(COLUMN_NAMES[c.column])}</span>` : "",
     until ? backIn(until, now) : "",
     `<span class="diff"><b class="add">+${pr.additions}</b><b class="del">−${pr.deletions}</b></span>`,
     `<span>${esc(relativeTime(pr.updatedAt))}</span>`,
@@ -161,7 +166,10 @@ function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
     .join("");
 
   const stackedOn = c.stackedOn ? ` data-stacked-on="${esc(stackBaseKey(c))}"` : "";
-  return `<article class="card${c.ci === "fail" ? " is-failing" : ""}${isUnderBase ? " under-base" : ""}" data-pr="${esc(prKey(pr))}"${stackedOn}>
+  const isDraggable = !until && enabled(config, "customRows");
+  const drag = isDraggable ? ` draggable="true" data-home="${kind === "mine" ? "mine" : "reviewing"}"` : "";
+  const classes = ["card", c.ci === "fail" && "is-failing", isUnderBase && "under-base", isInCustomRow && `col-${c.column}`].filter(Boolean).join(" ");
+  return `<article class="${classes}" data-pr="${esc(prKey(pr))}"${stackedOn}${drag}>
   <div class="top">
     <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
     ${jiraChip(title.jira, config)}
@@ -171,7 +179,7 @@ function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
     ${kind === "mine" && needsAgent(c) && enabled(config, "sendToAgent") ? agentButton(pr) : ""}
     ${enabled(config, "defer") ? (until ? undeferButton(pr) : deferButton(pr)) : ""}
   </div>
-  <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
+  <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}"${isDraggable ? ' draggable="false"' : ""}>${tags}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   ${kind === "review" ? myBadge(c.me, viewer) : ""}
   <div class="people">
     ${kind === "review" ? `${avatar(pr.author, { role: "author", size: "lg" })}<span class="arrow">→</span>` : ""}
@@ -251,10 +259,106 @@ function teamRow(c, ctx) {
 function deferredGroup(deferred, ctx) {
   if (!deferred.length) return "";
   const cards = deferred.map(({ card: c, kind, until }) => card(c, { ...ctx, kind, until }));
-  return `<details class="group deferred" data-wake="${esc(deferred[0].until)}">
-    <summary><h2 class="group-title">Deferred <span>${deferred.length}</span></h2><span class="hint">Back on the board when their time is up</span></summary>
+  return `<details class="group deferred" data-row="deferred" data-wake="${esc(deferred[0].until)}">
+    <summary>${groupTitle("deferred", "Deferred", deferred.length, ctx.config)}<span class="hint">Back on the board when their time is up</span></summary>
     <div class="deferred-cards">${cards.join("\n")}</div>
   </details>`;
+}
+
+function groupTitle(id, label, count, config) {
+  const isDraggable = enabled(config, "customRows");
+  const drag = isDraggable ? ` draggable="true" data-drag-row="${esc(id)}" title="Drag to move this row"` : "";
+  return `<h2 class="group-title"${drag}>${isDraggable ? GRIP_ICON : ""}${label} <span>${count}</span></h2>`;
+}
+
+function laneBoards(model, ctx) {
+  return model.laneNames
+    .map((name, i) => ({ name, color: laneColor(ctx.config, name, i), cards: model.mine.filter((c) => c.lane === name) }))
+    .filter((l) => l.cards.length)
+    .map(
+      (l) => `<div class="lane" style="--lane:${l.color}">
+  <h2 class="pill">${esc(l.name)} <span>${l.cards.length}</span></h2>
+  ${board(MINE_COLUMNS, l.cards, { ...ctx, kind: "mine" }, "mine")}
+</div>`,
+    )
+    .join("\n");
+}
+
+function placedCards(model, kind) {
+  return [...(model.rows?.values() ?? [])].flat().filter((entry) => entry.kind === kind);
+}
+
+function emptyMineText(model) {
+  const isDeferred = (model.deferred ?? []).some((entry) => entry.kind === "mine");
+  const elsewhere = [isDeferred && "deferred", placedCards(model, "mine").length && "in other rows"].filter(Boolean);
+  return elsewhere.length ? `All your open PRs are ${elsewhere.join(" or ")}.` : "No open PRs. Go write some code.";
+}
+
+function mineGroup(model, ctx) {
+  return `<section class="group mine" data-row="mine">
+    ${enabled(ctx.config, "stackArrows") && model.mine.some((c) => c.stackedOn) ? STACK_LINKS : ""}
+    ${groupTitle("mine", "Mine", model.mine.length, ctx.config)}
+    ${laneBoards(model, ctx) || `<div class="empty big">${emptyMineText(model)}</div>`}
+  </section>`;
+}
+
+function reviewingGroup(model, ctx) {
+  return `<section class="group reviewing" data-row="reviewing">
+    ${groupTitle("reviewing", "Reviewing", model.reviewing.length, ctx.config)}
+    <div class="lane" style="--lane:#82aaff">
+      ${board(REVIEW_COLUMNS, model.reviewing, { ...ctx, kind: "review" }, "review")}
+    </div>
+  </section>`;
+}
+
+function teamGroup(team, ctx) {
+  if (!team.length) return "";
+  return `<details class="group team" data-row="team">
+    <summary>${groupTitle("team", "Team queue", team.length, ctx.config)}<span class="hint">Requested from one of your teams, not from you directly</span></summary>
+    <ul class="rows">${team.map((c) => teamRow(c, ctx)).join("\n")}</ul>
+  </details>`;
+}
+
+const FILTER_LABELS = { branch: "branch has", label: "label", base: "base has", author: "author", repo: "repo has" };
+
+function filterHint(row) {
+  const filters = RULE_KEYS.filter((key) => row[key]).map((key) => `${FILTER_LABELS[key]} ${row[key]}`);
+  return filters.length ? `Filter: ${filters.join(" or ")}` : "";
+}
+
+function customGroup(row, entries, ctx) {
+  const cards = entries.map(({ card: prCard, kind }) => card(prCard, { ...ctx, kind, isInCustomRow: true }));
+  const body = cards.length ? `<div class="row-cards">${cards.join("\n")}</div>` : `<div class="empty">Drag cards here</div>`;
+  return `<details class="group custom" data-row="${esc(row.name)}" open>
+    <summary>${groupTitle(row.name, esc(row.name), entries.length, ctx.config)}<span class="hint">${esc(filterHint(row))}</span></summary>
+    ${body}
+  </details>`;
+}
+
+function groups(model, ctx) {
+  const builtins = {
+    mine: () => mineGroup(model, ctx),
+    reviewing: () => reviewingGroup(model, ctx),
+    deferred: () => deferredGroup(model.deferred ?? [], ctx),
+    team: () => teamGroup(model.team, ctx),
+  };
+  const isShown = (row) => typeof row === "string" || enabled(ctx.config, "customRows");
+  return boardRows(ctx.config)
+    .filter(isShown)
+    .map((row) => (typeof row === "string" ? builtins[row]() : customGroup(row, model.rows?.get(row.name) ?? [], ctx)))
+    .join("\n\n");
+}
+
+function boardCounts(model) {
+  const reviewing = [...model.reviewing, ...placedCards(model, "review").map((entry) => entry.card)];
+  const mine = [...model.mine, ...placedCards(model, "mine").map((entry) => entry.card)];
+  const count = (cards, column) => cards.filter((c) => c.column === column).length;
+  return {
+    todo: count(reviewing, "todo"),
+    rereview: count(reviewing, "rereview"),
+    attention: count(mine, "attention"),
+    approved: count(mine, "approved"),
+  };
 }
 
 export function favicon(pending = 0) {
@@ -267,29 +371,16 @@ export function favicon(pending = 0) {
 
 export function render(model, config = {}, { generatedAt = new Date(), version = "", now = Date.now() } = {}) {
   const { viewer } = model;
-  const deferred = model.deferred ?? [];
   const ctx = { config, viewer, now };
-  const noMine = deferred.some((d) => d.kind === "mine") ? "All your open PRs are deferred." : "No open PRs. Go write some code.";
-
-  const lanes = model.laneNames
-    .map((name, i) => ({ name, color: laneColor(config, name, i), cards: model.mine.filter((c) => c.lane === name) }))
-    .filter((l) => l.cards.length)
-    .map(
-      (l) => `<div class="lane" style="--lane:${l.color}">
-  <h2 class="pill">${esc(l.name)} <span>${l.cards.length}</span></h2>
-  ${board(MINE_COLUMNS, l.cards, { ...ctx, kind: "mine" }, "mine")}
-</div>`,
-    )
-    .join("\n");
-
-  const n = (arr, col) => arr.filter((c) => c.column === col).length;
+  const counts = boardCounts(model);
+  const toReview = counts.todo + counts.rereview;
   const stats = [
-    ["todo", n(model.reviewing, "todo"), "to review"],
-    ["rereview", n(model.reviewing, "rereview"), "re-review"],
-    ["attention", n(model.mine, "attention"), "need you"],
-    ["approved", n(model.mine, "approved"), "ready to merge"],
+    ["todo", counts.todo, "to review"],
+    ["rereview", counts.rereview, "re-review"],
+    ["attention", counts.attention, "need you"],
+    ["approved", counts.approved, "ready to merge"],
   ]
-    .map(([k, v, label]) => `<span class="stat stat-${k}${v ? "" : " zero"}"><b>${v}</b>${label}</span>`)
+    .map(([key, value, label]) => `<span class="stat stat-${key}${value ? "" : " zero"}"><b>${value}</b>${label}</span>`)
     .join("");
 
   const stamp = generatedAt.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -299,8 +390,8 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(n(model.reviewing, "todo") + n(model.reviewing, "rereview")))}">
-<title>PReView · ${n(model.reviewing, "todo") + n(model.reviewing, "rereview")} to review</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(favicon(toReview))}">
+<title>PReView · ${toReview} to review</title>
 <link rel="stylesheet" href="/assets/board.css">
 <script type="module" src="/assets/board.js"></script>
 </head>
@@ -317,29 +408,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 </header>
 
 <main>
-  <section class="group mine">
-    ${enabled(config, "stackArrows") && model.mine.some((c) => c.stackedOn) ? STACK_LINKS : ""}
-    <h2 class="group-title">Mine <span>${model.mine.length}</span></h2>
-    ${lanes || `<div class="empty big">${noMine}</div>`}
-  </section>
-
-  <section class="group">
-    <h2 class="group-title">Reviewing <span>${model.reviewing.length}</span></h2>
-    <div class="lane" style="--lane:#82aaff">
-      ${board(REVIEW_COLUMNS, model.reviewing, { ...ctx, kind: "review" }, "review")}
-    </div>
-  </section>
-
-  ${deferredGroup(deferred, ctx)}
-
-  ${
-    model.team.length
-      ? `<details class="group team">
-    <summary><h2 class="group-title">Team queue <span>${model.team.length}</span></h2><span class="hint">Requested from one of your teams, not from you directly</span></summary>
-    <ul class="rows">${model.team.map((c) => teamRow(c, ctx)).join("\n")}</ul>
-  </details>`
-      : ""
-  }
+  ${groups(model, ctx)}
 </main>
 
 ${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
@@ -351,7 +420,7 @@ ${enabled(config, "defer") ? deferMenu(config) : ""}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}${enabled(config, "customRows") ? "drag a card or a row's title to move it · " : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
 </footer>
 </body>
 </html>

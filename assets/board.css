@@ -286,6 +286,14 @@ details.group summary .group-title::before { content: "▸"; transition: transfo
 details.group[open] summary .group-title::before { transform: rotate(90deg); }
 details.group .hint { color: var(--faint); font-size: 12px; }
 .deferred-cards { --tone: var(--faint); display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
+.row-cards { --tone: var(--violet); display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
+.col-chip { color: var(--tone); font-weight: 700; }
+.group-title[draggable="true"] { position: relative; cursor: grab; }
+.group-title .grip { position: absolute; left: -18px; top: 50%; width: 10px; height: 16px; transform: translateY(-50%); fill: var(--faint); opacity: 0; transition: opacity .15s; }
+.group-title[draggable="true"]:hover .grip { opacity: 1; }
+.group.drop-before { box-shadow: 0 -10px 0 -7px var(--violet); }
+.group.drop-after { box-shadow: 0 10px 0 -7px var(--violet); }
+.group.drop-into { outline: 2px dashed var(--violet); outline-offset: 6px; border-radius: 12px; }
 .deferred .card { filter: grayscale(1); opacity: .5; }
 .deferred .card:hover, .deferred .card:focus-within { filter: none; opacity: 1; }
 .back-in { color: var(--faint); }

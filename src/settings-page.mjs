@@ -1,8 +1,15 @@
 import { DEFAULT_NOTIFY, EVENT_KINDS } from "./events.mjs";
 import { esc, laneColor } from "./render.mjs";
-import { featureList, NOTIFY_ROLES } from "./settings.mjs";
+import { boardRows, BUILTIN_ROWS, featureList, NOTIFY_ROLES } from "./settings.mjs";
 
 const ROLE_LABELS = { mine: "Mine", reviewing: "Reviewing", team: "Team" };
+const BUILTIN_ROW_LABELS = { mine: "Mine", reviewing: "Reviewing", deferred: "Deferred", team: "Team queue" };
+const BUILTIN_ROW_HINTS = {
+  mine: "Built in: your PRs",
+  reviewing: "Built in: PRs you review",
+  deferred: "Built in: shown when Defer PRs is on and a PR is deferred",
+  team: "Built in: shown when Team queue is on",
+};
 
 function field({ path, label, hint, value = "", type = "text", placeholder = "", attrs = "" }) {
   return `<label class="field">
@@ -34,6 +41,32 @@ export function laneRow(lane = {}, color = "#c792ea") {
 </tr>`;
 }
 
+function builtinRowEntry(id) {
+  return `<tr class="board-row" data-builtin="${esc(id)}">
+  <td><b>${esc(BUILTIN_ROW_LABELS[id])}</b></td>
+  <td colspan="5" class="hint">${esc(BUILTIN_ROW_HINTS[id])}</td>
+  <td></td>
+</tr>`;
+}
+
+export function customRowEntry(row = {}) {
+  const text = (key, placeholder) =>
+    `<td><input data-row-field="${key}" type="text" value="${esc(row[key] ?? "")}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false"></td>`;
+  return `<tr class="board-row custom">
+  ${text("name", "Row name")}
+  ${text("branch", "/exp/")}
+  ${text("label", "label")}
+  ${text("base", "base branch")}
+  ${text("author", "login")}
+  ${text("repo", "owner/repo")}
+  <td class="row-actions"><button type="button" data-row-remove title="Remove row (its PRs go back)">✕</button></td>
+</tr>`;
+}
+
+function rowEntry(row) {
+  return typeof row === "string" ? builtinRowEntry(row) : customRowEntry(row);
+}
+
 function notifyGrid(notify) {
   const head = `<tr><th></th>${NOTIFY_ROLES.map((r) => `<th>${ROLE_LABELS[r]}</th>`).join("")}</tr>`;
   const rows = EVENT_KINDS.map(
@@ -59,7 +92,7 @@ export function renderSettings(config = {}, { path = "config.json" } = {}) {
 <title>PReView · Settings</title>
 <link rel="stylesheet" href="/assets/board.css">
 <link rel="stylesheet" href="/assets/settings.css">
-<script type="application/json" id="settings-data">${jsonData({ settings: config, notify, defaultColors: lanes.map((l, i) => laneColor({}, l.name, i)) })}</script>
+<script type="application/json" id="settings-data">${jsonData({ settings: config, notify, defaultRows: BUILTIN_ROWS, defaultColors: lanes.map((l, i) => laneColor({}, l.name, i)) })}</script>
 <script type="module" src="/assets/settings.js"></script>
 </head>
 <body>
@@ -81,6 +114,17 @@ export function renderSettings(config = {}, { path = "config.json" } = {}) {
     <h2>Features</h2>
     <p class="hint">Turn parts of the board on or off. Defaults are listed in the README.</p>
     <div class="switches">${featureList(config).map(featureRow).join("\n")}</div>
+  </section>
+
+  <section class="panel">
+    <h2>Rows</h2>
+    <p class="hint">The rows on the board, top to bottom. Drag a row's title on the board to move it. A PR in Mine or Reviewing goes to the first custom row it matches: its branch or base contains the text, it has the label, the author is the login or the repo contains the text. Dragging a card onto a row, or back to Mine or Reviewing, overrides the filters. Removing a row puts its PRs back. Needs the Custom rows feature.</p>
+    <table class="grid board-rows">
+      <thead><tr><th>Row</th><th>Branch has</th><th>Label</th><th>Base has</th><th>Author</th><th>Repo has</th><th></th></tr></thead>
+      <tbody id="rows">${boardRows(config).map(rowEntry).join("\n")}</tbody>
+    </table>
+    <template id="row-template">${customRowEntry()}</template>
+    <button id="add-row" class="btn" type="button">+ Add row</button>
   </section>
 
   <section class="panel">
