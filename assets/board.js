@@ -151,6 +151,16 @@ function watchStackLinks() {
   if (group) stackLinksObserver.observe(group);
 }
 
+function nameCards(root) {
+  const used = new Set();
+  for (const card of root.querySelectorAll(".card[data-pr]")) {
+    const name = "pr-" + card.dataset.pr.replace(/[^\w-]/g, "-");
+    if (used.has(name)) continue;
+    used.add(name);
+    card.style.viewTransitionName = name;
+  }
+}
+
 async function swap() {
   const res = await fetch("/", { cache: "no-store" });
   if (!res.ok) return;
@@ -166,8 +176,15 @@ async function swap() {
     paintAgent();
     watchStackLinks();
   };
-  if (document.startViewTransition) document.startViewTransition(apply);
-  else apply();
+  if (!document.startViewTransition) return apply();
+  nameCards(document);
+  const transition = document.startViewTransition(() => {
+    nameCards(next);
+    apply();
+  });
+  transition.finished.finally(() => {
+    for (const card of document.querySelectorAll(".card[data-pr]")) card.style.viewTransitionName = "";
+  });
 }
 
 function readSeen() {
