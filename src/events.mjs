@@ -1,4 +1,4 @@
-import { changesRequested, isApproved, isBot } from "./model.mjs";
+import { changesRequested, isApproved, isBot, isReady } from "./model.mjs";
 
 export const EVENT_KINDS = [
   "ready",
@@ -37,6 +37,8 @@ export function statusOf(card, role, me) {
     role,
     ci: card.ci,
     ready: card.ready,
+    mergeUnknown: pr.mergeStateStatus === "UNKNOWN",
+    readyIfMergeable: isReady({ ...pr, mergeStateStatus: "CLEAN" }, card.people),
     approved: isApproved(pr, card.people),
     changesRequested: changesRequested(pr, card.people),
     requested: (pr.reviewRequests?.nodes ?? []).some((n) => n.requestedReviewer?.login === me),
@@ -129,6 +131,10 @@ export function createTracker() {
   return {
     update(model) {
       const next = snapshot(model);
+      for (const [key, s] of next) {
+        const p = prev?.get(key);
+        if (p && s.mergeUnknown) s.ready = p.ready && s.readyIfMergeable;
+      }
       const events = prev ? diff(prev, next) : [];
       prev = next;
       return events;
