@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 const PR_FIELDS = `
 fragment pr on PullRequest {
   id number title url isDraft createdAt updatedAt additions deletions
-  reviewDecision mergeable mergeStateStatus headRefName baseRefName headRefOid
+  reviewDecision headRefName baseRefName headRefOid
   repository { nameWithOwner name }
   author { __typename login avatarUrl(size: 64) }
   labels(first: 10) { nodes { name color } }
@@ -47,17 +47,16 @@ fragment lite on PullRequest {
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
 
-const MERGE_STATE = "... on PullRequest { mergeable mergeStateStatus }";
-// GitHub times out computing merge state for 50 team PRs at once; their details still carry it.
-const SEARCHES_WITHOUT_MERGE_STATE = new Set(["team"]);
-
-function liteSelection(key) {
-  return SEARCHES_WITHOUT_MERGE_STATE.has(key) ? "...lite" : `...lite ${MERGE_STATE}`;
-}
+// GitHub can time out computing mergeability even for a handful of PRs.
+// Keep these checks independent of membership and the rest of the card data.
+export const MERGE_QUERY = `query($ids: [ID!]!) {
+  rateLimit { cost remaining resetAt }
+  nodes(ids: $ids) { ... on PullRequest { id headRefOid mergeable mergeStateStatus } }
+}`;
 
 export function buildLiteQuery(searches) {
   const parts = Object.keys(searches).map(
-    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ${liteSelection(key)} } }`,
+    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ...lite } }`,
   );
   const vars = Object.keys(searches).map((key) => `$${key}: String!`).join(", ");
   return `query(${vars}) {
@@ -115,7 +114,7 @@ async function graphql(token, query, variables) {
     },
     body: JSON.stringify({ query, variables }),
   });
-  if (!res.ok) throw new Error(`GitHub API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw new GitHubError(res.status, `GitHub API ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = await res.json();
   if (body.errors?.length) throw new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join("; ")}`);
   return body.data;
@@ -132,13 +131,34 @@ export function createDashboardFetcher({
   searches = SEARCHES,
   extraQualifiers = "",
   fullEveryMs = 10 * 60_000,
-  batchSize = 25,
+  batchSize = 10,
   now = Date.now,
   request = (query, variables) => graphql(token, query, variables),
 }) {
   const details = new Map();
   let lastFull = -Infinity;
   const stats = { rateLimit: null, fetched: 0, full: false };
+
+  async function refreshMergeState(ids) {
+    let data;
+    try {
+      data = await request(MERGE_QUERY, { ids });
+    } catch (err) {
+      if (!(err instanceof SyntaxError || [502, 503, 504].includes(err.status))) throw err;
+      console.warn(`Merge state unavailable for ${ids.length} PRs: ${err.message.split("\n")[0]}`);
+      data = { nodes: [] };
+    }
+    if (data.rateLimit) stats.rateLimit = data.rateLimit;
+    const states = new Map(data.nodes.filter(Boolean).map(node => [node.id, node]));
+    for (const id of ids) {
+      const pr = details.get(id);
+      if (!pr) continue;
+      const node = states.get(id);
+      // Never report a cached "ready to merge" if the check failed or the head moved.
+      const state = node?.headRefOid === pr.headRefOid ? node : null;
+      details.set(id, { ...pr, mergeable: state?.mergeable ?? "UNKNOWN", mergeStateStatus: state?.mergeStateStatus ?? "UNKNOWN" });
+    }
+  }
 
   async function fetchDashboard({ full = false } = {}) {
     const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
@@ -158,6 +178,16 @@ export function createDashboardFetcher({
       if (data.rateLimit) stats.rateLimit = data.rateLimit;
       for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, pr);
     }
+    // Check personal PRs every poll, and team PRs when new, changed or missing a result.
+    const check = new Set();
+    for (const [key, nodes] of Object.entries(found)) {
+      for (const { id } of nodes) {
+        const pr = details.get(id);
+        if (pr && (key !== "team" || !pr.mergeStateStatus || pr.mergeStateStatus === "UNKNOWN")) check.add(id);
+      }
+    }
+    const batches = chunks([...check], batchSize);
+    for (const pair of chunks(batches, 2)) await Promise.all(pair.map(refreshMergeState));
     if (doFull) lastFull = now();
     for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
     stats.fetched = stale.length;
@@ -184,7 +214,7 @@ const DETAIL_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       ...pr
-      state merged
+      state merged mergeable mergeStateStatus
       checks: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { ${CHECK_NODES} } } } } }
       threads: reviewThreads(first: 100) {
         nodes {

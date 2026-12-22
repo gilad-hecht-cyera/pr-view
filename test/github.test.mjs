@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDashboardFetcher, DETAILS_QUERY, fetchJobLog, requestReview, resolveToken } from "../src/github.mjs";
+import { createDashboardFetcher, DETAILS_QUERY, fetchJobLog, GitHubError, MERGE_QUERY, requestReview, resolveToken } from "../src/github.mjs";
 
 const reply = (status, body) => async (url, init) => ({ ok: status < 400, status, json: async () => body, url, init });
 
@@ -112,8 +112,13 @@ describe("createDashboardFetcher", () => {
   const heavy = (id, updatedAt, extra = {}) => ({ id, number: Number(id.slice(1)), updatedAt, headRefOid: "h1", title: `PR ${id}`, ...extra });
 
   function github(initial) {
-    const state = { search: initial, heavy: {}, calls: [] };
+    const state = { search: initial, heavy: {}, calls: [], mergeCalls: [] };
     const request = async (query, vars) => {
+      if (query === MERGE_QUERY) {
+        state.mergeCalls.push(vars.ids);
+        if (state.mergeError) throw state.mergeError;
+        return { nodes: vars.ids.map((id) => ({ id, headRefOid: "h1", mergeStateStatus: "CLEAN" })) };
+      }
       if (query === DETAILS_QUERY) {
         state.calls.push(vars.ids);
         return { rateLimit: { remaining: 4000 }, nodes: vars.ids.map((id) => state.heavy[id] ?? null) };
@@ -137,13 +142,14 @@ describe("createDashboardFetcher", () => {
     return { gh, fetcher, advance: (ms) => (t += ms) };
   }
 
-  it("fetches details for every PR first, in batches, and merges lite fields on top", async () => {
+  it("batches details and merge checks once per unique PR", async () => {
     const { gh, fetcher } = setup(
-      { mine: [lite("p1", "t1", { mergeStateStatus: "CLEAN" })], requested: [lite("p2"), lite("p3"), lite("p1")] },
-      { p1: heavy("p1", "t1", { mergeStateStatus: "BLOCKED" }), p2: heavy("p2", "t1"), p3: heavy("p3", "t1") },
+      { mine: [lite("p1")], requested: [lite("p2"), lite("p3"), lite("p1")] },
+      { p1: heavy("p1", "t1"), p2: heavy("p2", "t1"), p3: heavy("p3", "t1") },
     );
     const data = await fetcher();
     assert.deepEqual(gh.state.calls, [["p1", "p2"], ["p3"]]);
+    assert.deepEqual(gh.state.mergeCalls, gh.state.calls);
     assert.deepEqual(data.viewer, { login: "me" });
     assert.deepEqual(data.results.mine.map((p) => [p.id, p.title, p.mergeStateStatus]), [["p1", "PR p1", "CLEAN"]]);
     assert.deepEqual(data.results.requested.map((p) => p.id), ["p2", "p3", "p1"]);
@@ -215,16 +221,29 @@ describe("createDashboardFetcher", () => {
     assert.equal(fetcher.stats.fetched, 0);
   });
 
-  it("leaves merge state out of the team search, which GitHub times out computing", async () => {
+  it("removes closed PRs even if GitHub times out computing merge state, then retries", async () => {
+    const { gh, fetcher } = setup({ mine: [lite("p1"), lite("p2")] }, { p1: heavy("p1", "t1"), p2: heavy("p2", "t1") });
+    await fetcher();
+    gh.state.search.mine = [lite("p2")];
+    gh.state.mergeError = new GitHubError(502, "Bad Gateway");
+    const next = await fetcher();
+    assert.deepEqual(next.results.mine.map(p => p.id), ["p2"]);
+    assert.equal(next.results.mine[0].mergeStateStatus, "UNKNOWN");
+    gh.state.mergeError = null;
+    assert.equal((await fetcher()).results.mine[0].mergeStateStatus, "CLEAN");
+    assert.equal(fetcher.stats.fetched, 0);
+    gh.state.mergeError = new GitHubError(403, "Forbidden");
+    await assert.rejects(fetcher(), /Forbidden/);
+  });
+
+  it("leaves merge state out of all searches and dashboard detail requests", async () => {
     const queries = [];
     const request = async (query, vars) => {
       queries.push(query);
       return Object.fromEntries(Object.keys(vars).map((key) => [key, { nodes: [] }]));
     };
     await createDashboardFetcher({ request })();
-    const selection = (key) => queries[0].match(new RegExp(`${key}: search\\([^)]*\\) \\{ nodes \\{ ([^}]*)`))[1];
-    for (const key of ["mine", "requested", "reviewed"]) assert.match(selection(key), /mergeable mergeStateStatus/, key);
-    assert.doesNotMatch(selection("team"), /merge/);
-    assert.doesNotMatch(queries[0].match(/fragment lite[\s\S]*/)[0], /merge/);
+    assert.doesNotMatch(queries[0], /mergeable|mergeStateStatus/);
+    assert.doesNotMatch(DETAILS_QUERY, /mergeable|mergeStateStatus/);
   });
 });
