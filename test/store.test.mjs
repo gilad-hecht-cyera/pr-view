@@ -167,6 +167,43 @@ describe("createStore", () => {
     assert.deepEqual(timers.map((x) => x.ms), [60]);
   });
 
+  it("keeps showing a failed poll's error after a pulse works, until a poll works", async () => {
+    let failPoll = true;
+    const store = createStore({
+      fetchData: async (o) => {
+        if (!o?.pulse && failPoll) throw new Error("search down");
+        return 1;
+      },
+      setTimer: noTimer,
+    });
+    await store.refresh();
+    await store.refresh({ pulse: true });
+    assert.equal(store.state.error, "search down");
+    failPoll = false;
+    await store.refresh();
+    assert.equal(store.state.error, null);
+  });
+
+  it("shows a pulse's error until a pulse or a poll works", async () => {
+    let failPulse = true;
+    const store = createStore({
+      fetchData: async (o) => {
+        if (o?.pulse && failPulse) throw new Error("nodes down");
+        return 1;
+      },
+      setTimer: noTimer,
+    });
+    await store.refresh({ pulse: true });
+    assert.equal(store.state.error, "nodes down");
+    await store.refresh();
+    assert.equal(store.state.error, null);
+    await store.refresh({ pulse: true });
+    assert.equal(store.state.error, "nodes down");
+    failPulse = false;
+    await store.refresh({ pulse: true });
+    assert.equal(store.state.error, null);
+  });
+
   it("keeps pulses quiet: no updating state, and tells listeners it was a pulse", async () => {
     const seen = [];
     const store = createStore({ fetchData: async () => 1, onChange: (s, meta) => seen.push([s.refreshing, meta.pulse]), setTimer: noTimer });

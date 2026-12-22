@@ -177,10 +177,11 @@ async function serve() {
 
   const pulseMs = (cfg) => (cfg.pulseSeconds ?? 15) * 1000;
   const pointsLeft = () => fetchDashboard.stats.rateLimit?.remaining ?? Infinity;
+  const mayPulse = () => fetchDashboard.canPulse() && pointsLeft() >= PULSE_MIN_POINTS;
   const store = createStore({
     intervalMs: (config().pollSeconds ?? 60) * 1000,
     pulseMs: pulseMs(config()),
-    canPulse: () => (clients.size > 0 || pollWaiters.size > 0) && pointsLeft() >= PULSE_MIN_POINTS,
+    canPulse: () => (clients.size > 0 || pollWaiters.size > 0) && mayPulse(),
     fetchData: async (opts) => {
       const data = await fetchDashboard(opts);
       const { rateLimit, fetched, full, pulse, closed } = fetchDashboard.stats;
@@ -277,7 +278,7 @@ async function serve() {
       }
       if (req.method === "POST" && url.pathname === "/pulse") {
         const age = Date.now() - Date.parse(store.state.fetchedAt ?? 0);
-        if (!(age < FOCUS_PULSE_GAP_MS) && pointsLeft() >= PULSE_MIN_POINTS) store.refresh({ pulse: true });
+        if (!(age < FOCUS_PULSE_GAP_MS) && mayPulse()) store.refresh({ pulse: true });
         res.writeHead(202).end();
         return;
       }

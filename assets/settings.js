@@ -68,6 +68,7 @@ function collect() {
   setText(next, "jiraBaseUrl");
   notify(next);
   setNumber(next, "pollSeconds");
+  setNumber(next, "pulseSeconds");
   setNumber(next, "fullRefreshMinutes");
   setText(next, "extraQualifiers");
   return next;

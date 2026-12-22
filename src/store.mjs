@@ -17,6 +17,7 @@ export function createStore({
   let queued = null;
   let queuedOpts;
   let lastPoll = -Infinity;
+  const errors = { poll: null, pulse: null };
   let timer = null;
   let stopped = false;
 
@@ -43,10 +44,12 @@ export function createStore({
         state.data = data;
         state.version = version;
         state.fetchedAt = new Date(now()).toISOString();
-        state.error = null;
+        errors.pulse = null;
+        if (!pulse) errors.poll = null;
       } catch (err) {
-        state.error = String(err?.message ?? err);
+        errors[pulse ? "pulse" : "poll"] = String(err?.message ?? err);
       } finally {
+        state.error = errors.poll ?? errors.pulse;
         if (!pulse) lastPoll = now();
         state.refreshing = false;
         inflight = null;

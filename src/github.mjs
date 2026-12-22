@@ -122,7 +122,12 @@ async function graphql(token, query, variables) {
   });
   if (!res.ok) throw new GitHubError(res.status, `GitHub API ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = await res.json();
-  if (body.errors?.length) throw new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join("; ")}`);
+  if (body.errors?.length) {
+    throw Object.assign(new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join("; ")}`), {
+      errors: body.errors,
+      data: body.data,
+    });
+  }
   return body.data;
 }
 
@@ -130,6 +135,11 @@ function chunks(list, size) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
   return out;
+}
+
+function partialNodes(err) {
+  if (err.data && err.errors?.every((e) => e.type === "NOT_FOUND")) return err.data;
+  throw err;
 }
 
 const isOpen = (n) => n?.id && n.number && n.state === "OPEN";
@@ -188,13 +198,18 @@ export function createDashboardFetcher({
     for (const ids of chunks(stale, batchSize)) {
       const data = await request(DETAILS_QUERY, { ids });
       if (data.rateLimit) stats.rateLimit = data.rateLimit;
-      for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, pr);
+      for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, doFull ? pr : withKnownMergeState(pr));
     }
     if (doFull) lastFull = now();
     for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
     stats.fetched = stale.length;
     stats.full = doFull;
-    return stale;
+  }
+
+  function withKnownMergeState(pr) {
+    const known = details.get(pr.id);
+    if (known?.headRefOid !== pr.headRefOid || !known.mergeStateStatus) return pr;
+    return { ...pr, mergeable: known.mergeable, mergeStateStatus: known.mergeStateStatus };
   }
 
   function result() {
@@ -228,7 +243,7 @@ export function createDashboardFetcher({
     const before = new Map(Object.values(last.found).flat().map((n) => [n.id, n]));
     const live = new Map();
     for (const ids of chunks([...before.keys()], pulseBatchSize)) {
-      const data = await request(PULSE_QUERY, { ids });
+      const data = await request(PULSE_QUERY, { ids }).catch(partialNodes);
       if (data.rateLimit) stats.rateLimit = data.rateLimit;
       for (const n of data.nodes ?? []) if (n?.id) live.set(n.id, n);
     }
@@ -238,9 +253,9 @@ export function createDashboardFetcher({
     const open = new Map(Object.values(found).flat().map((n) => [n.id, n]));
     stats.pulse = true;
     stats.closed = before.size - open.size;
-    const refetched = await syncDetails(found, false);
+    await syncDetails(found, false);
     const moved = [...open.values()].filter((n) => mergeInputs(n) !== mergeInputs(before.get(n.id))).map((n) => n.id);
-    await checkMergeState(new Set([...refetched, ...moved]));
+    await checkMergeState(moved);
     last = { ...last, found };
     return result();
   }
@@ -249,7 +264,7 @@ export function createDashboardFetcher({
     return wantsPulse && last && !full ? pulse() : poll(full);
   }
 
-  return Object.assign(fetchDashboard, { stats });
+  return Object.assign(fetchDashboard, { stats, canPulse: () => last != null });
 }
 
 const ACTOR = "author { __typename login }";

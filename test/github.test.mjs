@@ -118,7 +118,7 @@ describe("createDashboardFetcher", () => {
       if (query === MERGE_QUERY) {
         state.mergeCalls.push(vars.ids);
         if (state.mergeError) throw state.mergeError;
-        return { nodes: vars.ids.map((id) => ({ id, headRefOid: "h1", mergeStateStatus: "CLEAN" })) };
+        return { nodes: vars.ids.map((id) => ({ id, headRefOid: state.heavy[id]?.headRefOid ?? "h1", mergeStateStatus: "CLEAN" })) };
       }
       if (query === PULSE_QUERY) {
         state.pulses.push(vars.ids);
@@ -248,25 +248,70 @@ describe("createDashboardFetcher", () => {
 
   it("checks merge state on a pulse only for PRs whose head, CI, review or draft state moved", async () => {
     const { gh, fetcher } = setup(
-      { mine: [lite("p1"), lite("p2"), lite("p3"), lite("p4"), lite("p5")] },
-      { p1: heavy("p1", "t1"), p2: heavy("p2", "t1"), p3: heavy("p3", "t1"), p4: heavy("p4", "t1"), p5: heavy("p5", "t1") },
+      { mine: ["p1", "p2", "p3", "p4", "p5", "p6"].map((id) => lite(id)) },
+      Object.fromEntries(["p1", "p2", "p3", "p4", "p5", "p6"].map((id) => [id, heavy(id, "t1")])),
     );
     await fetcher();
     gh.state.mergeCalls.length = 0;
+    gh.state.calls.length = 0;
     gh.state.live = {
       p2: lite("p2", "t1", { commits: rollup("SUCCESS") }),
       p3: lite("p3", "t1", { reviewDecision: "APPROVED" }),
       p4: lite("p4", "t2"),
       p5: lite("p5", "t1", { isDraft: true }),
+      p6: lite("p6", "t2", { headRefOid: "h2" }),
     };
     gh.state.heavy.p4 = heavy("p4", "t2");
+    gh.state.heavy.p6 = heavy("p6", "t2", { headRefOid: "h2" });
     const data = await fetcher({ pulse: true });
-    assert.deepEqual(gh.state.mergeCalls.flat().sort(), ["p2", "p3", "p4", "p5"]);
-    assert.deepEqual(data.results.mine.map((p) => p.mergeStateStatus), ["CLEAN", "CLEAN", "CLEAN", "CLEAN", "CLEAN"]);
+    assert.deepEqual(gh.state.calls, [["p4", "p6"]]);
+    assert.deepEqual(gh.state.mergeCalls.flat().sort(), ["p2", "p3", "p5", "p6"]);
+    assert.deepEqual(data.results.mine.map((p) => p.mergeStateStatus), ["CLEAN", "CLEAN", "CLEAN", "CLEAN", "CLEAN", "CLEAN"]);
 
     gh.state.mergeCalls.length = 0;
     await fetcher({ pulse: true });
     assert.deepEqual(gh.state.mergeCalls, []);
+  });
+
+  it("does not carry merge state over a new head commit", async () => {
+    const { gh, fetcher } = setup({ mine: [lite("p1")] }, { p1: heavy("p1", "t1") });
+    await fetcher();
+    gh.state.live = { p1: lite("p1", "t2", { headRefOid: "h2" }) };
+    gh.state.heavy.p1 = heavy("p1", "t2", { headRefOid: "h2" });
+    gh.state.mergeError = new GitHubError(502, "Bad Gateway");
+    const data = await fetcher({ pulse: true });
+    assert.equal(data.results.mine[0].mergeStateStatus, "UNKNOWN");
+  });
+
+  it("keeps pulsing when some PRs can no longer be resolved", async () => {
+    const { gh } = setup({ mine: [lite("p1"), lite("p2")] }, { p1: heavy("p1", "t1"), p2: heavy("p2", "t1") });
+    const fetcher = createDashboardFetcher({ searches, request: async (q, v) => {
+      if (q !== PULSE_QUERY) return gh.request(q, v);
+      throw Object.assign(new Error("GitHub GraphQL: Could not resolve"), {
+        errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }],
+        data: { nodes: [lite("p1"), null] },
+      });
+    } });
+    await fetcher();
+    const data = await fetcher({ pulse: true });
+    assert.deepEqual(data.results.mine.map((p) => p.id), ["p1"]);
+  });
+
+  it("fails a pulse on other GraphQL errors", async () => {
+    const { gh } = setup({ mine: [lite("p1")] }, { p1: heavy("p1", "t1") });
+    const fetcher = createDashboardFetcher({ searches, request: async (q, v) => {
+      if (q !== PULSE_QUERY) return gh.request(q, v);
+      throw Object.assign(new Error("GitHub GraphQL: Forbidden"), { errors: [{ type: "FORBIDDEN" }], data: { nodes: [null] } });
+    } });
+    await fetcher();
+    await assert.rejects(fetcher({ pulse: true }), /Forbidden/);
+  });
+
+  it("says it can pulse only once a poll has worked", async () => {
+    const { fetcher } = setup({ mine: [lite("p1")] }, { p1: heavy("p1", "t1") });
+    assert.equal(fetcher.canPulse(), false);
+    await fetcher();
+    assert.equal(fetcher.canPulse(), true);
   });
 
   it("keeps the board moving on a pulse when the merge check times out", async () => {
