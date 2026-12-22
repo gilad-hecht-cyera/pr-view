@@ -250,6 +250,14 @@ async function refreshNow() {
   await fetch("/refresh", { method: "POST" }).catch(() => {});
 }
 
+let lastPulse = 0;
+
+function pulseOnReturn() {
+  if (document.visibilityState !== "visible" || Date.now() - lastPulse < 3000) return;
+  lastPulse = Date.now();
+  fetch("/pulse", { method: "POST" }).catch(() => {});
+}
+
 const toast = Object.assign(document.createElement("div"), { className: "toast" });
 document.body.append(toast);
 let toastTimer;
@@ -507,6 +515,8 @@ document.addEventListener("click", async (e) => {
 });
 
 button.addEventListener("click", refreshNow);
+document.addEventListener("visibilitychange", pulseOnReturn);
+window.addEventListener("focus", pulseOnReturn);
 bell?.addEventListener("click", toggleBell);
 addForm?.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {

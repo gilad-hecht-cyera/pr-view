@@ -59,6 +59,7 @@ wait exits 0 when the condition is met, 1 when it can no longer be met
 Token: $GITHUB_TOKEN, $GH_TOKEN, the pr-view Keychain item, or \`gh auth token\`.`;
 
 const PULSE_MIN_POINTS = 1000;
+const FOCUS_PULSE_GAP_MS = 5000;
 
 const FETCHER_KEYS = ["extraQualifiers", "fullRefreshMinutes"];
 
@@ -272,6 +273,12 @@ async function serve() {
         }
         clients.add(res);
         req.on("close", () => clients.delete(res));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/pulse") {
+        const age = Date.now() - Date.parse(store.state.fetchedAt ?? 0);
+        if (!(age < FOCUS_PULSE_GAP_MS) && pointsLeft() >= PULSE_MIN_POINTS) store.refresh({ pulse: true });
+        res.writeHead(202).end();
         return;
       }
       if (req.method === "POST" && url.pathname === "/refresh") {
