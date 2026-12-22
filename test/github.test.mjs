@@ -108,7 +108,7 @@ describe("fetchJobLog", () => {
 
 describe("createDashboardFetcher", () => {
   const searches = { mine: "author:@me", requested: "user-review-requested:@me" };
-  const lite = (id, updatedAt = "t1", extra = {}) => ({ id, number: Number(id.slice(1)), updatedAt, headRefOid: "h1", ...extra });
+  const lite = (id, updatedAt = "t1", extra = {}) => ({ id, number: Number(id.slice(1)), state: "OPEN", updatedAt, headRefOid: "h1", ...extra });
   const heavy = (id, updatedAt, extra = {}) => ({ id, number: Number(id.slice(1)), updatedAt, headRefOid: "h1", title: `PR ${id}`, ...extra });
 
   function github(initial) {
@@ -198,6 +198,16 @@ describe("createDashboardFetcher", () => {
     gh.state.search = { mine: [lite("p1")] };
     gh.state.calls.length = 0;
     await fetcher();
+    assert.deepEqual(gh.state.calls, [["p1"]]);
+  });
+
+  it("drops PRs that search still returns after they closed or merged", async () => {
+    const { gh, fetcher } = setup(
+      { mine: [lite("p1"), lite("p2", "t1", { state: "MERGED" }), lite("p3", "t1", { state: "CLOSED" })] },
+      { p1: heavy("p1", "t1"), p2: heavy("p2", "t1"), p3: heavy("p3", "t1") },
+    );
+    const data = await fetcher();
+    assert.deepEqual(data.results.mine.map((p) => p.id), ["p1"]);
     assert.deepEqual(gh.state.calls, [["p1"]]);
   });
 

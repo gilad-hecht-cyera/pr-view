@@ -43,7 +43,7 @@ export const SEARCHES = {
 
 const LITE_FIELDS = `
 fragment lite on PullRequest {
-  id number updatedAt isDraft reviewDecision headRefOid
+  id number state updatedAt isDraft reviewDecision headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
 
@@ -126,6 +126,8 @@ function chunks(list, size) {
   return out;
 }
 
+const isOpen = (n) => n?.id && n.number && n.state === "OPEN";
+
 export function createDashboardFetcher({
   token,
   searches = SEARCHES,
@@ -164,7 +166,7 @@ export function createDashboardFetcher({
     const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
     const lite = await request(buildLiteQuery(searches), vars);
     stats.rateLimit = lite.rateLimit ?? null;
-    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter((n) => n?.id && n.number)]));
+    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter(isOpen)]));
     const seen = new Map(Object.values(found).flat().map((n) => [n.id, n]));
 
     const doFull = full || now() - lastFull >= fullEveryMs;
