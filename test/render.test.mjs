@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { splitDeferred } from "../src/defer.mjs";
 import { buildModel } from "../src/model.mjs";
-import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
+import { CONTENT_SECURITY_POLICY, favicon, render } from "../src/render.mjs";
 import { FEATURES } from "../src/settings.mjs";
 import { renderSettings } from "../src/settings-page.mjs";
 import { ME, pr, rollup, user, viewer } from "./fixtures.mjs";
@@ -25,6 +26,18 @@ describe("CONTENT_SECURITY_POLICY", () => {
     assert.ok(directives.includes("default-src 'none'"));
     assert.ok(directives.includes("frame-ancestors 'none'"));
     assert.ok(directives.includes("connect-src 'self'"));
+  });
+
+  it("allows images from the server itself, for the shared favicon", () => {
+    const img = CONTENT_SECURITY_POLICY.split("; ").find((d) => d.startsWith("img-src "));
+    assert.ok(img.split(" ").includes("'self'"));
+  });
+});
+
+describe("favicon asset", () => {
+  it("is the board's favicon without a badge", () => {
+    const file = readFileSync(new URL("../assets/favicon.svg", import.meta.url), "utf8").trim();
+    assert.equal(file, favicon(0));
   });
 });
 
@@ -67,6 +80,10 @@ describe("renderSettings", () => {
     ]);
     assert.deepEqual(styles(html), ["/assets/board.css", "/assets/settings.css"]);
     assert.doesNotMatch(html, /<style\b/);
+  });
+
+  it("links the shared favicon", () => {
+    assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg">/);
   });
 
   it("shows a switch per feature in its current state", () => {

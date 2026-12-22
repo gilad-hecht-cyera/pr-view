@@ -57,6 +57,7 @@ export function renderSettings(config = {}, { path = "config.json" } = {}) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PReView · Settings</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="/assets/board.css">
 <link rel="stylesheet" href="/assets/settings.css">
 <script type="application/json" id="settings-data">${jsonData({ settings: config, notify, defaultColors: lanes.map((l, i) => laneColor({}, l.name, i)) })}</script>
