@@ -141,7 +141,8 @@ export function createDashboardFetcher({
   searches = SEARCHES,
   extraQualifiers = "",
   fullEveryMs = 10 * 60_000,
-  batchSize = 10,
+  batchSize = 25,
+  mergeBatchSize = 10,
   pulseBatchSize = 50,
   now = Date.now,
   request = (query, variables) => graphql(token, query, variables),
@@ -173,7 +174,7 @@ export function createDashboardFetcher({
   }
 
   async function checkMergeState(ids) {
-    const batches = chunks([...ids].filter((id) => details.has(id)), batchSize);
+    const batches = chunks([...ids].filter((id) => details.has(id)), mergeBatchSize);
     for (const pair of chunks(batches, 2)) await Promise.all(pair.map(refreshMergeState));
   }
 

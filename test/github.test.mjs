@@ -143,7 +143,7 @@ describe("createDashboardFetcher", () => {
     const gh = github(search);
     gh.state.heavy = heavyById;
     let t = 0;
-    const fetcher = createDashboardFetcher({ searches, request: gh.request, now: () => t, fullEveryMs: 1000, batchSize: 2, ...opts });
+    const fetcher = createDashboardFetcher({ searches, request: gh.request, now: () => t, fullEveryMs: 1000, batchSize: 2, mergeBatchSize: 2, ...opts });
     return { gh, fetcher, advance: (ms) => (t += ms) };
   }
 
@@ -285,6 +285,15 @@ describe("createDashboardFetcher", () => {
     assert.deepEqual(gh.state.pulses, []);
     assert.deepEqual(gh.state.calls, [["p1"], ["p1"]]);
     assert.equal(fetcher.stats.pulse, false);
+  });
+
+  it("batches card details by 25 and merge checks by 10 by default", async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `p${i + 1}`);
+    const gh = github({ mine: ids.map((id) => lite(id)) });
+    gh.state.heavy = Object.fromEntries(ids.map((id) => [id, heavy(id, "t1")]));
+    await createDashboardFetcher({ searches, request: gh.request })();
+    assert.deepEqual(gh.state.calls.map((b) => b.length), [25, 5]);
+    assert.deepEqual(gh.state.mergeCalls.map((b) => b.length), [10, 10, 10]);
   });
 
   it("asks GitHub nothing when a pulse has no PRs to check", async () => {
