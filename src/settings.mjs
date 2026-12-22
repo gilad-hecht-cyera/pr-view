@@ -60,6 +60,7 @@ const KNOWN_KEYS = new Set([
   "jiraBaseUrl",
   "extraQualifiers",
   "pollSeconds",
+  "pulseSeconds",
   "fullRefreshMinutes",
   "notify",
   "features",
@@ -113,6 +114,9 @@ export function validateSettings(input) {
   }
   if (input.pollSeconds != null && !(Number.isInteger(input.pollSeconds) && input.pollSeconds >= 10)) {
     fail("pollSeconds", "must be a whole number of seconds, at least 10");
+  }
+  if (input.pulseSeconds != null && !(Number.isInteger(input.pulseSeconds) && (input.pulseSeconds === 0 || input.pulseSeconds >= 5))) {
+    fail("pulseSeconds", "must be a whole number of seconds, at least 5, or 0 to turn pulses off");
   }
   if (input.fullRefreshMinutes != null && !(typeof input.fullRefreshMinutes === "number" && input.fullRefreshMinutes >= 1)) {
     fail("fullRefreshMinutes", "must be a number of minutes, at least 1");

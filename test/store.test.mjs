@@ -89,6 +89,7 @@ describe("createStore", () => {
       fetchData: async () => ++calls,
       intervalMs: 1234,
       setTimer: (fn, ms) => timers.push({ fn, ms }),
+      now: () => 0,
     });
     await store.start();
     assert.equal(timers.length, 1);
@@ -97,5 +98,108 @@ describe("createStore", () => {
     assert.equal(calls, 2);
     assert.equal(timers.length, 2);
     store.stop();
+  });
+
+  function clocked(opts = {}) {
+    const timers = [];
+    const seen = [];
+    let t = 0;
+    const store = createStore({
+      fetchData: async (o) => (seen.push(o?.pulse ? "pulse" : "poll"), t),
+      intervalMs: 60,
+      pulseMs: 15,
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+      now: () => t,
+      ...opts,
+    });
+    const fire = async (ms) => {
+      t += ms;
+      await timers.at(-1).fn();
+    };
+    return { store, timers, seen, fire, advance: (ms) => (t += ms) };
+  }
+
+  it("pulses between polls and polls once the interval is up", async () => {
+    const { store, timers, seen, fire } = clocked();
+    await store.start();
+    assert.deepEqual(timers.map((x) => x.ms), [15]);
+    await fire(15);
+    await fire(15);
+    await fire(15);
+    assert.deepEqual(timers.at(-1).ms, 15);
+    await fire(15);
+    assert.deepEqual(seen, ["poll", "pulse", "pulse", "pulse", "poll"]);
+  });
+
+  it("waits only until the next poll when that comes before the next pulse", async () => {
+    const { store, timers, fire } = clocked({ pulseMs: 25 });
+    await store.start();
+    await fire(25);
+    await fire(25);
+    assert.deepEqual(timers.map((x) => x.ms), [25, 25, 10]);
+  });
+
+  it("skips pulses it may not send and never pulses when they are off", async () => {
+    let allowed = false;
+    const { store, seen, fire } = clocked({ canPulse: () => allowed });
+    await store.start();
+    await fire(15);
+    allowed = true;
+    await fire(15);
+    assert.deepEqual(seen, ["poll", "pulse"]);
+
+    const off = clocked({ pulseMs: 0 });
+    await off.store.start();
+    assert.deepEqual(off.timers.map((x) => x.ms), [60]);
+  });
+
+  it("waits a whole interval after a failed poll", async () => {
+    const timers = [];
+    const store = createStore({
+      fetchData: async () => {
+        throw new Error("boom");
+      },
+      intervalMs: 60,
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+      now: () => 0,
+    });
+    await store.start();
+    assert.deepEqual(timers.map((x) => x.ms), [60]);
+  });
+
+  it("keeps pulses quiet: no updating state, and tells listeners it was a pulse", async () => {
+    const seen = [];
+    const store = createStore({ fetchData: async () => 1, onChange: (s, meta) => seen.push([s.refreshing, meta.pulse]), setTimer: noTimer });
+    await store.refresh({ pulse: true });
+    await store.refresh();
+    assert.deepEqual(seen, [[false, true], [true, false], [false, false]]);
+  });
+
+  it("joins a refresh that covers the one asked for and queues one that does more", async () => {
+    const calls = [];
+    const gates = [];
+    const store = createStore({
+      fetchData: (o) => {
+        calls.push(o);
+        const d = deferred();
+        gates.push(d);
+        return d.promise;
+      },
+      setTimer: noTimer,
+    });
+    const pulse = store.refresh({ pulse: true });
+    assert.equal(store.refresh({ pulse: true }), pulse);
+    const poll = store.refresh();
+    const full = store.refresh({ full: true });
+    assert.equal(full, poll);
+    gates[0].resolve(1);
+    await pulse;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(calls, [{ pulse: true }, { full: true }]);
+    store.refresh();
+    assert.equal(calls.length, 2);
+    gates[1].resolve(2);
+    await full;
+    assert.equal(store.state.data, 2);
   });
 });

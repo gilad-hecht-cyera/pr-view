@@ -63,12 +63,20 @@ describe("validateSettings", () => {
       jiraBaseUrl: "https://acme.atlassian.net",
       extraQualifiers: "org:acme",
       pollSeconds: 30,
+      pulseSeconds: 10,
       fullRefreshMinutes: 5,
       notify: { mine: ["ready"], reviewing: [], team: ["review_requested"] },
       features: { teamQueue: false, jira: true },
       agentRepos: { "acme/core": "~/core" },
     };
     assert.deepEqual(validateSettings(full), []);
+  });
+
+  it("checks pulseSeconds: 0 turns pulses off, otherwise at least 5 whole seconds", () => {
+    for (const ok of [0, 5, 120]) assert.deepEqual(validateSettings({ pulseSeconds: ok }), [], String(ok));
+    for (const bad of [-1, 1, 4, 7.5, "15"]) {
+      assert.deepEqual(paths(validateSettings({ pulseSeconds: bad })), ["pulseSeconds"], String(bad));
+    }
   });
 
   it("checks deferDays", () => {

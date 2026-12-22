@@ -73,6 +73,12 @@ export const DETAILS_QUERY = `query($ids: [ID!]!) {
 }
 ${PR_FIELDS}`;
 
+export const PULSE_QUERY = `query($ids: [ID!]!) {
+  rateLimit { cost remaining resetAt }
+  nodes(ids: $ids) { ... on PullRequest { ...lite } }
+}
+${LITE_FIELDS}`;
+
 const KEYCHAIN_SERVICE = "pr-view";
 
 const TOKEN_COMMANDS = [
@@ -127,6 +133,8 @@ function chunks(list, size) {
 }
 
 const isOpen = (n) => n?.id && n.number && n.state === "OPEN";
+const rollupState = (n) => n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+const mergeInputs = (n) => [n.headRefOid, n.isDraft, n.reviewDecision, rollupState(n)].join(" ");
 
 export function createDashboardFetcher({
   token,
@@ -134,12 +142,14 @@ export function createDashboardFetcher({
   extraQualifiers = "",
   fullEveryMs = 10 * 60_000,
   batchSize = 10,
+  pulseBatchSize = 50,
   now = Date.now,
   request = (query, variables) => graphql(token, query, variables),
 }) {
   const details = new Map();
   let lastFull = -Infinity;
-  const stats = { rateLimit: null, fetched: 0, full: false };
+  let last = null;
+  const stats = { rateLimit: null, fetched: 0, full: false, pulse: false, closed: 0 };
 
   async function refreshMergeState(ids) {
     let data;
@@ -162,14 +172,13 @@ export function createDashboardFetcher({
     }
   }
 
-  async function fetchDashboard({ full = false } = {}) {
-    const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
-    const lite = await request(buildLiteQuery(searches), vars);
-    stats.rateLimit = lite.rateLimit ?? null;
-    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter(isOpen)]));
-    const seen = new Map(Object.values(found).flat().map((n) => [n.id, n]));
+  async function checkMergeState(ids) {
+    const batches = chunks([...ids].filter((id) => details.has(id)), batchSize);
+    for (const pair of chunks(batches, 2)) await Promise.all(pair.map(refreshMergeState));
+  }
 
-    const doFull = full || now() - lastFull >= fullEveryMs;
+  async function syncDetails(found, doFull) {
+    const seen = new Map(Object.values(found).flat().map((n) => [n.id, n]));
     const changed = (n) => {
       const d = details.get(n.id);
       return !d || d.updatedAt !== n.updatedAt || d.headRefOid !== n.headRefOid;
@@ -180,6 +189,27 @@ export function createDashboardFetcher({
       if (data.rateLimit) stats.rateLimit = data.rateLimit;
       for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, pr);
     }
+    if (doFull) lastFull = now();
+    for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
+    stats.fetched = stale.length;
+    stats.full = doFull;
+    return stale;
+  }
+
+  function result() {
+    const merged = (n) => (details.has(n.id) ? { ...details.get(n.id), ...n } : null);
+    const results = Object.fromEntries(Object.entries(last.found).map(([k, nodes]) => [k, nodes.map(merged).filter(Boolean)]));
+    return { viewer: last.viewer, results };
+  }
+
+  async function poll(full) {
+    const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
+    const lite = await request(buildLiteQuery(searches), vars);
+    stats.rateLimit = lite.rateLimit ?? null;
+    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter(isOpen)]));
+    stats.pulse = false;
+    stats.closed = 0;
+    await syncDetails(found, full || now() - lastFull >= fullEveryMs);
     // Check personal PRs every poll, and team PRs when new, changed or missing a result.
     const check = new Set();
     for (const [key, nodes] of Object.entries(found)) {
@@ -188,16 +218,34 @@ export function createDashboardFetcher({
         if (pr && (key !== "team" || !pr.mergeStateStatus || pr.mergeStateStatus === "UNKNOWN")) check.add(id);
       }
     }
-    const batches = chunks([...check], batchSize);
-    for (const pair of chunks(batches, 2)) await Promise.all(pair.map(refreshMergeState));
-    if (doFull) lastFull = now();
-    for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
-    stats.fetched = stale.length;
-    stats.full = doFull;
+    await checkMergeState(check);
+    last = { viewer: lite.viewer, found };
+    return result();
+  }
 
-    const merged = (n) => (details.has(n.id) ? { ...details.get(n.id), ...n } : null);
-    const results = Object.fromEntries(Object.entries(found).map(([k, nodes]) => [k, nodes.map(merged).filter(Boolean)]));
-    return { viewer: lite.viewer, results };
+  async function pulse() {
+    const before = new Map(Object.values(last.found).flat().map((n) => [n.id, n]));
+    const live = new Map();
+    for (const ids of chunks([...before.keys()], pulseBatchSize)) {
+      const data = await request(PULSE_QUERY, { ids });
+      if (data.rateLimit) stats.rateLimit = data.rateLimit;
+      for (const n of data.nodes ?? []) if (n?.id) live.set(n.id, n);
+    }
+    const found = Object.fromEntries(
+      Object.entries(last.found).map(([k, nodes]) => [k, nodes.map((n) => live.get(n.id)).filter(isOpen)]),
+    );
+    const open = new Map(Object.values(found).flat().map((n) => [n.id, n]));
+    stats.pulse = true;
+    stats.closed = before.size - open.size;
+    const refetched = await syncDetails(found, false);
+    const moved = [...open.values()].filter((n) => mergeInputs(n) !== mergeInputs(before.get(n.id))).map((n) => n.id);
+    await checkMergeState(new Set([...refetched, ...moved]));
+    last = { ...last, found };
+    return result();
+  }
+
+  async function fetchDashboard({ full = false, pulse: wantsPulse = false } = {}) {
+    return wantsPulse && last && !full ? pulse() : poll(full);
   }
 
   return Object.assign(fetchDashboard, { stats });

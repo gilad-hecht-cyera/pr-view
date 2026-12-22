@@ -111,6 +111,7 @@ export function renderSettings(config = {}, { path = "config.json" } = {}) {
   <section class="panel">
     <h2>GitHub</h2>
     ${field({ path: "pollSeconds", label: "Poll every (seconds)", type: "number", value: config.pollSeconds ?? "", placeholder: "60", attrs: 'min="10" step="1"' })}
+    ${field({ path: "pulseSeconds", label: "Check board PRs every (seconds)", type: "number", value: config.pulseSeconds ?? "", placeholder: "15", attrs: 'min="0" step="1"', hint: "Catches closed, merged and updated PRs between polls, while a board is open. 0 turns it off" })}
     ${field({ path: "fullRefreshMinutes", label: "Refetch everything every (minutes)", type: "number", value: config.fullRefreshMinutes ?? "", placeholder: "10", attrs: 'min="1"' })}
     ${field({ path: "extraQualifiers", label: "Extra search qualifiers", value: config.extraQualifiers ?? "", placeholder: "org:acme", hint: "Appended to every GitHub search" })}
   </section>

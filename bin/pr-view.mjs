@@ -58,6 +58,8 @@ wait exits 0 when the condition is met, 1 when it can no longer be met
 
 Token: $GITHUB_TOKEN, $GH_TOKEN, the pr-view Keychain item, or \`gh auth token\`.`;
 
+const PULSE_MIN_POINTS = 1000;
+
 const FETCHER_KEYS = ["extraQualifiers", "fullRefreshMinutes"];
 
 function searchesFor(config) {
@@ -150,8 +152,10 @@ async function serve() {
 
   const pollWaiters = new Set();
   const nextPoll = () => new Promise((resolve) => pollWaiters.add(resolve));
-  const wakeWaiters = (snap) => {
-    if (snap.refreshing) return;
+  let wokenVersion = null;
+  const wakeWaiters = (snap, { pulse }) => {
+    if (snap.refreshing || (pulse && snap.version === wokenVersion)) return;
+    wokenVersion = snap.version;
     for (const resolve of pollWaiters) resolve();
     pollWaiters.clear();
   };
@@ -170,20 +174,28 @@ async function serve() {
     });
   let fetchDashboard = makeFetcher(config());
 
+  const pulseMs = (cfg) => (cfg.pulseSeconds ?? 15) * 1000;
+  const pointsLeft = () => fetchDashboard.stats.rateLimit?.remaining ?? Infinity;
   const store = createStore({
     intervalMs: (config().pollSeconds ?? 60) * 1000,
+    pulseMs: pulseMs(config()),
+    canPulse: () => (clients.size > 0 || pollWaiters.size > 0) && pointsLeft() >= PULSE_MIN_POINTS,
     fetchData: async (opts) => {
       const data = await fetchDashboard(opts);
-      const { rateLimit, fetched, full } = fetchDashboard.stats;
-      if (full || fetched) console.log(`fetched details for ${fetched} PRs${full ? " (full)" : ""}, ${rateLimit?.remaining ?? "?"} points left`);
+      const { rateLimit, fetched, full, pulse, closed } = fetchDashboard.stats;
+      if (full || fetched || closed) {
+        const kind = full ? " (full)" : pulse ? " (pulse)" : "";
+        const gone = closed ? `, ${closed} closed` : "";
+        console.log(`fetched details for ${fetched} PRs${kind}${gone}, ${rateLimit?.remaining ?? "?"} points left`);
+      }
       if (rateLimit && rateLimit.remaining < 500) console.warn(`GitHub rate limit low: ${rateLimit.remaining} left until ${rateLimit.resetAt}`);
       return data;
     },
-    onChange: (snap) => {
+    onChange: (snap, meta) => {
       if (snap.error) console.error(`refresh failed: ${snap.error}`);
       track(snap);
       broadcast(snap);
-      wakeWaiters(snap);
+      wakeWaiters(snap, meta);
     },
   });
   store.start();
@@ -195,6 +207,7 @@ async function serve() {
       store.refresh({ full: true });
     }
     store.setIntervalMs((next.pollSeconds ?? 60) * 1000);
+    store.setPulseMs(pulseMs(next));
     for (const res of clients) res.write("event: settings\ndata: {}\n\n");
   });
   settings.watch();

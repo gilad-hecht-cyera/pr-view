@@ -1,8 +1,22 @@
 import { createHash } from "node:crypto";
 
-export function createStore({ fetchData, intervalMs = 60_000, onChange = () => {}, setTimer = setTimeout }) {
+const rank = (opts) => (opts?.full ? 2 : opts?.pulse ? 0 : 1);
+
+export function createStore({
+  fetchData,
+  intervalMs = 60_000,
+  pulseMs = 0,
+  canPulse = () => true,
+  onChange = () => {},
+  setTimer = setTimeout,
+  now = Date.now,
+}) {
   const state = { data: null, version: null, fetchedAt: null, refreshing: false, error: null };
   let inflight = null;
+  let inflightRank = -1;
+  let queued = null;
+  let queuedOpts;
+  let lastPoll = -Infinity;
   let timer = null;
   let stopped = false;
 
@@ -15,35 +29,55 @@ export function createStore({ fetchData, intervalMs = 60_000, onChange = () => {
     };
   }
 
-  async function refresh(opts) {
-    if (inflight) return inflight;
-    state.refreshing = true;
-    onChange(snapshot());
+  function run(opts) {
+    const pulse = rank(opts) === 0;
+    if (!pulse) {
+      state.refreshing = true;
+      onChange(snapshot(), { pulse });
+    }
+    inflightRank = rank(opts);
     inflight = (async () => {
       try {
         const data = await fetchData(opts);
         const version = createHash("sha1").update(JSON.stringify(data)).digest("hex").slice(0, 12);
         state.data = data;
         state.version = version;
-        state.fetchedAt = new Date().toISOString();
+        state.fetchedAt = new Date(now()).toISOString();
         state.error = null;
       } catch (err) {
         state.error = String(err?.message ?? err);
       } finally {
+        if (!pulse) lastPoll = now();
         state.refreshing = false;
         inflight = null;
-        onChange(snapshot());
+        onChange(snapshot(), { pulse });
       }
     })();
     return inflight;
   }
 
+  function refresh(opts) {
+    if (!inflight) return run(opts);
+    if (rank(opts) <= inflightRank) return inflight;
+    if (!queued || rank(opts) > rank(queuedOpts)) queuedOpts = opts;
+    queued ??= inflight.then(() => {
+      const next = queuedOpts;
+      queued = null;
+      return refresh(next);
+    });
+    return queued;
+  }
+
+  async function tick() {
+    if (now() - lastPoll >= intervalMs) await refresh();
+    else if (canPulse()) await refresh({ pulse: true });
+    schedule();
+  }
+
   function schedule() {
     if (stopped) return;
-    timer = setTimer(async () => {
-      await refresh();
-      schedule();
-    }, intervalMs);
+    const untilPoll = Math.max(0, lastPoll + intervalMs - now());
+    timer = setTimer(tick, pulseMs > 0 ? Math.min(pulseMs, untilPoll) : untilPoll);
   }
 
   return {
@@ -65,6 +99,9 @@ export function createStore({ fetchData, intervalMs = 60_000, onChange = () => {
     },
     setIntervalMs(ms) {
       intervalMs = ms;
+    },
+    setPulseMs(ms) {
+      pulseMs = ms;
     },
   };
 }
