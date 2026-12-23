@@ -1,3 +1,5 @@
+import { setUpKeys } from "./keys.js";
+
 const status = document.getElementById("status");
 const label = status.querySelector("span");
 const button = document.getElementById("refresh");
@@ -175,6 +177,7 @@ async function swap() {
     scheduleWake();
     paintAgent();
     watchStackLinks();
+    keys.restore();
   };
   if (!document.startViewTransition) return apply();
   nameCards(document);
@@ -536,10 +539,6 @@ document.addEventListener("visibilitychange", pulseOnReturn);
 window.addEventListener("focus", pulseOnReturn);
 bell?.addEventListener("click", toggleBell);
 addForm?.addEventListener("submit", addPr);
-document.addEventListener("keydown", (e) => {
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-  if (e.key === "r" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && !agentDialog?.open) refreshNow();
-});
 setInterval(paint, 5000);
 restoreGroups();
 scheduleWake();
@@ -547,6 +546,7 @@ paintBell();
 paintAgent();
 setUpAgent();
 setUpDefer();
+const keys = setUpKeys({ refresh: refreshNow, toast: showToast });
 watchStackLinks();
 connect();
 paint();
