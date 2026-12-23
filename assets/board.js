@@ -4,6 +4,7 @@ const button = document.getElementById("refresh");
 const bell = document.getElementById("notify");
 const TEAM_KEY = "pr-view:team-open";
 const DEFERRED_KEY = "pr-view:deferred-open";
+const ROW_OPEN_KEY = "pr-view:row-open:";
 const MUTE_KEY = "pr-view:muted";
 const SEEN_KEY = "pr-view:seen";
 let fetchedAt = status.dataset.at;
@@ -28,16 +29,17 @@ function paint() {
   button.disabled = live.refreshing;
 }
 
-function restoreOpen(selector, key) {
-  const group = document.querySelector(selector);
+function restoreOpen(group, key, isOpenByDefault = false) {
   if (!group) return;
-  group.open = localStorage.getItem(key) === "1";
+  const stored = localStorage.getItem(key);
+  group.open = stored === null ? isOpenByDefault : stored === "1";
   group.addEventListener("toggle", () => localStorage.setItem(key, group.open ? "1" : "0"));
 }
 
 function restoreGroups() {
-  restoreOpen("details.team", TEAM_KEY);
-  restoreOpen("details.deferred", DEFERRED_KEY);
+  restoreOpen(document.querySelector("details.team"), TEAM_KEY);
+  restoreOpen(document.querySelector("details.deferred"), DEFERRED_KEY);
+  for (const group of document.querySelectorAll("details.custom")) restoreOpen(group, ROW_OPEN_KEY + group.dataset.row, true);
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -520,6 +522,102 @@ function setUpDefer() {
   });
 }
 
+const DROP_MARKS = ["drop-before", "drop-after", "drop-into"];
+let dragged = null;
+
+function clearDropMarks() {
+  for (const element of document.querySelectorAll("." + DROP_MARKS.join(", ."))) element.classList.remove(...DROP_MARKS);
+}
+
+function isCardDrop(row) {
+  if (row === dragged.from) return false;
+  return row.classList.contains("custom") || row.dataset.row === dragged.home;
+}
+
+function dropTarget(event) {
+  const row = event.target.closest?.("[data-row]");
+  if (!row) return null;
+  if (dragged.kind === "card") return isCardDrop(row) ? { row, mark: "drop-into" } : null;
+  if (row === dragged.row) return null;
+  const box = row.getBoundingClientRect();
+  return { row, mark: event.clientY < box.top + box.height / 2 ? "drop-before" : "drop-after" };
+}
+
+function startDrag(event) {
+  const title = event.target.closest?.("[data-drag-row]");
+  const cardElement = event.target.closest?.(".card[draggable=true]");
+  if (title) dragged = { kind: "row", id: title.dataset.dragRow, row: title.closest("[data-row]") };
+  else if (cardElement) dragged = { kind: "card", pr: cardElement.dataset.pr, home: cardElement.dataset.home, from: cardElement.closest("[data-row]") };
+  else return;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", dragged.id ?? dragged.pr);
+  document.body.classList.add("dragging-" + dragged.kind);
+}
+
+function endDrag() {
+  dragged = null;
+  clearDropMarks();
+  document.body.classList.remove("dragging-row", "dragging-card");
+}
+
+function dragOver(event) {
+  if (!dragged) return;
+  const target = dropTarget(event);
+  clearDropMarks();
+  if (!target) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  target.row.classList.add(target.mark);
+}
+
+function nextRow(row) {
+  let next = row.nextElementSibling;
+  while (next && !next.matches("[data-row]")) next = next.nextElementSibling;
+  return next;
+}
+
+async function moveRow(drag, target) {
+  const before = target.mark === "drop-before" ? target.row : nextRow(target.row);
+  if (before === drag.row) return;
+  if (before) before.before(drag.row);
+  else target.row.after(drag.row);
+  try {
+    await postJson("/api/rows/move", { row: drag.id, before: before?.dataset.row ?? null });
+  } catch (err) {
+    showToast(err.message, { prefix: "Could not move the row: ", error: true, ms: 5000 });
+    await swap();
+  }
+}
+
+async function moveCard(drag, target) {
+  const isCustom = target.row.classList.contains("custom");
+  try {
+    const body = await postJson("/api/move", { pr: drag.pr, row: isCustom ? target.row.dataset.row : null });
+    await swap();
+    showToast(body.key, { prefix: isCustom ? "Moved to " + body.row + ": " : "Back on the board: ", ms: 2500 });
+  } catch (err) {
+    showToast(err.message, { prefix: "Could not move: ", error: true, ms: 5000 });
+  }
+}
+
+function drop(event) {
+  if (!dragged) return;
+  const drag = dragged;
+  const target = dropTarget(event);
+  endDrag();
+  if (!target) return;
+  event.preventDefault();
+  if (drag.kind === "row") moveRow(drag, target);
+  else moveCard(drag, target);
+}
+
+function setUpDrag() {
+  document.addEventListener("dragstart", startDrag);
+  document.addEventListener("dragover", dragOver);
+  document.addEventListener("drop", drop);
+  document.addEventListener("dragend", endDrag);
+}
+
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-copy]");
   if (!el) return;
@@ -547,6 +645,7 @@ paintBell();
 paintAgent();
 setUpAgent();
 setUpDefer();
+setUpDrag();
 watchStackLinks();
 connect();
 paint();

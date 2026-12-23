@@ -12,6 +12,7 @@ import { createDeferrals, splitDeferred } from "../src/defer.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
+import { createMoves, splitRows } from "../src/moves.mjs";
 import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
 import { enabled, openSettings } from "../src/settings.mjs";
 import { renderSettings } from "../src/settings-page.mjs";
@@ -113,6 +114,8 @@ async function serve() {
   const deferrals = createDeferrals({ path: resolve(dirname(values.config), "deferred.json") });
   await deferrals.load();
   const deferredUntil = (key) => (enabled(config(), "defer") ? deferrals.until(key) : null);
+  const moves = createMoves({ path: resolve(dirname(values.config), "moved.json") });
+  await moves.load();
   const clients = new Set();
   let tracker = createTracker();
   const events = createEventLog();
@@ -224,6 +227,7 @@ async function serve() {
     settings,
     ...agentDeps(token, config),
     deferrals,
+    moves,
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();
@@ -249,7 +253,8 @@ async function serve() {
       if (await api(req, res, url)) return;
       if (req.method === "GET" && url.pathname === "/") {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
-        const html = render(splitDeferred(currentModel(), deferredUntil), config(), {
+        const placed = splitRows(splitDeferred(currentModel(), deferredUntil), moves.movedTo, config());
+        const html = render(placed, config(), {
           generatedAt: new Date(store.state.fetchedAt),
           version: store.state.version,
         });

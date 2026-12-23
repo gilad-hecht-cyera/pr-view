@@ -57,6 +57,8 @@ To add a PR that nobody asked you to review, paste its URL or `owner/repo#123` i
 
 **Team queue** (collapsed) lists PRs requested from one of your teams but not from you.
 
+Drag a row's title to move the row, and add rows of your own for PRs from Mine and Reviewing. See [Custom rows](#custom-rows).
+
 On each card:
 
 - Avatars are ringed by review state: green ✓ approved, red ± changes, grey … commented, dashed amber ? requested. Bots are small and grey.
@@ -100,6 +102,18 @@ Click ⏲ on a card in Mine or Reviewing and pick how long: 1 day, 3 days, 1 wee
 
 Deferred PRs don't count in the header, the tab title or the favicon, and they don't send browser notifications. The event log still records them, and `GET /api/prs` gives each one a `deferredUntil`. Deferrals are kept in `deferred.json` next to the config file, so they survive restarts.
 
+## Custom rows
+
+Add rows of your own under **Rows** on the settings page, give each a name and, if you like, a filter. A PR in Mine or Reviewing moves to the first custom row whose filter it matches: its branch or base contains the text, it has the label, its author is the login, or its repo (`owner/repo`) contains the text. Drag a card onto a custom row to move it there, or back onto Mine or Reviewing to bring it home. A card you dragged stays where you put it, whatever the filters say. Cards in a custom row look the same as at home, with their column (such as **Needs you**) on them.
+
+Drag any row's title (a grip shows on hover) above or below another row to reorder the board. The order is saved to `rows` in the config, so it is the same in every tab.
+
+```json
+"rows": ["reviewing", "mine", { "name": "QA", "label": "needs-qa" }, { "name": "Bots", "author": "dependabot" }, "deferred", "team"]
+```
+
+Built-in rows are `mine`, `reviewing`, `deferred` and `team`. Ones you leave out of `rows` come first, in that order. PRs in custom rows still count in the header, the tab title and the favicon, and still send notifications. A deferred PR goes to Deferred and comes back to its custom row. Where you dragged each card is kept in `moved.json` next to the config file, and `GET /api/prs` gives each PR in a custom row a `row`. Renaming or removing a row puts the PRs you dragged there back.
+
 ## Notifications
 
 Click 🔕 in the header to allow browser notifications, and click 🔔 again to mute them. The server compares each poll with the previous one and pushes matching events to open tabs, which show them even when in the background. Clicking a notification opens the PR.
@@ -112,7 +126,7 @@ By default you are notified when one of your PRs becomes ready to merge, fails C
 
 Each person's settings live in their own `config.json` (gitignored), or in the file passed with `-c`. Without one, the defaults below apply. There are three ways to change it, and all of them check the values before saving:
 
-- **The settings page.** Click your avatar in the header, or open `http://localhost:7878/settings`. It has a switch for each feature, a table of lanes (each with its own on/off switch), card options, the notification grid and the GitHub polling options. **Save** (or ⌘S) writes the file and marks any bad field.
+- **The settings page.** Click your avatar in the header, or open `http://localhost:7878/settings`. It has a switch for each feature, a table of rows, a table of lanes (each with its own on/off switch), card options, the notification grid and the GitHub polling options. **Save** (or ⌘S) writes the file and marks any bad field.
 - **An agent or a script.** `pr-view settings` prints the settings, the features and their state, and any keys no setting uses. `pr-view settings set <key>=<value>` and `pr-view settings unset <key>` change them, with `.` for nested keys and `[n]` for lanes:
 
   ```sh
@@ -141,6 +155,7 @@ Parts of the board beyond the basics can be turned off under `features`. Turn on
 | `sendToAgent`   | on      | ✦ on cards, the Claude/Codex switch and the dialog. Off also refuses the agent routes |
 | `defer`         | on      | The timer on cards and the Deferred section. Off puts deferred PRs back on the board and refuses the defer routes |
 | `stackArrows`   | on      | Stacks kept together in their column with arrows between them. Off keeps newest-first order |
+| `customRows`    | on      | Your own rows, dragging cards onto them and dragging rows to reorder. Off puts their PRs back and refuses the move routes; the order of the built-in rows still applies |
 
 A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
 
@@ -149,6 +164,7 @@ A lane with `"enabled": false` is kept in the config but not used: its PRs go to
 | Key              | Meaning                                                        |
 |------------------|----------------------------------------------------------------|
 | `lanes`          | `{ name, color?, branch?, label?, base?, enabled? }`, first match wins |
+| `rows`           | Rows top to bottom: `mine`, `reviewing`, `deferred`, `team` or `{ name, branch?, label?, base?, author?, repo? }`, see [Custom rows](#custom-rows) |
 | `defaultLane`    | Lane for PRs that match nothing                                |
 | `hideLabels`     | Label names to leave off cards                                 |
 | `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
@@ -180,6 +196,8 @@ JSON routes for scripts and agents, on the same port:
 | `POST /api/review-request`     | `{ "pr": "<url or owner/repo#n>" }` requests my review |
 | `POST /api/defer`              | `{ "pr": "...", "days"?: 3 }` defers a PR, returns `until` |
 | `POST /api/undefer`            | `{ "pr": "..." }` brings a deferred PR back          |
+| `POST /api/move`               | `{ "pr": "...", "row": "QA" }` moves a PR to a custom row; `"row": null` brings it home |
+| `POST /api/rows/move`          | `{ "row": "QA", "before": "mine" }` moves a row; `"before": null` moves it to the bottom |
 | `GET /api/settings`            | Settings, features with their state, unknown keys    |
 | `PUT /api/settings`            | Replaces the settings with the JSON body             |
 

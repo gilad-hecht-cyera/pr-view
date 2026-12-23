@@ -523,6 +523,68 @@ describe("createApi", () => {
     }
   });
 
+  it("moves a PR to a custom row or home, and marks it on the board", async () => {
+    const calls = [];
+    const key = `o/r#${model.mine[0].pr.number}`;
+    const moves = { movedTo: (k) => (k === key ? "QA" : undefined), move: async (k, row) => (calls.push([k, row]), row) };
+    const settings = { path: "c.json", current: { rows: [{ name: "QA" }] } };
+    const api = await serve(deps({ moves, settings }));
+    const post = (body) => api.get("/api/move", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      assert.deepEqual(await post({ pr: "o/r#1", row: "QA" }), { status: 200, body: { key: "o/r#1", row: "QA" } });
+      assert.deepEqual(await post({ pr: "o/r#1", row: null }), { status: 200, body: { key: "o/r#1", row: null } });
+      for (const row of ["Nope", "mine", undefined]) assert.equal((await post({ pr: "o/r#1", row })).status, 400, String(row));
+      assert.equal((await post({ pr: "nope", row: "QA" })).status, 400);
+      assert.deepEqual(calls, [["o/r#1", "QA"], ["o/r#1", null]]);
+      assert.equal((await api.get("/api/prs")).body.prs[0].row, "QA");
+    } finally {
+      api.close();
+    }
+  });
+
+  it("moves a row and saves the new order", async () => {
+    const saved = [];
+    const settings = {
+      path: "c.json",
+      current: { pollSeconds: 30, rows: [{ name: "QA" }] },
+      async save(next) {
+        saved.push(next);
+        this.current = next;
+      },
+    };
+    const api = await serve(deps({ settings }));
+    const post = (body) => api.get("/api/rows/move", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const moved = await post({ row: "QA", before: "reviewing" });
+      assert.deepEqual(moved, { status: 200, body: { rows: ["mine", "QA", "reviewing", "deferred", "team"] } });
+      assert.deepEqual(saved, [{ pollSeconds: 30, rows: ["mine", { name: "QA" }, "reviewing", "deferred", "team"] }]);
+      assert.deepEqual((await post({ row: "mine" })).body.rows, ["QA", "reviewing", "deferred", "team", "mine"]);
+      for (const bad of [{ row: "Nope" }, { row: "QA", before: "QA" }, { row: "QA", before: "Nope" }]) {
+        assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+      }
+      assert.equal(saved.length, 2);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("refuses the move routes and marks no rows when Custom rows is off", async () => {
+    let calls = 0;
+    const moves = { movedTo: () => "QA", move: async () => calls++ };
+    const settings = { path: "c.json", current: { rows: [{ name: "QA" }], features: { customRows: false } }, save: async () => calls++ };
+    const api = await serve(deps({ moves, settings }));
+    const post = (path, body) => api.get(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const [move, rowMove] = [await post("/api/move", { pr: "o/r#1", row: "QA" }), await post("/api/rows/move", { row: "QA" })];
+      assert.deepEqual([move.status, rowMove.status], [403, 403]);
+      assert.match(move.body.error, /features\.customRows/);
+      assert.equal(calls, 0);
+      assert.equal("row" in (await api.get("/api/prs")).body.prs[0], false);
+    } finally {
+      api.close();
+    }
+  });
+
   it("refuses to add a PR when the Add PR feature is off", async () => {
     let calls = 0;
     const settings = { path: "c.json", current: { features: { addPr: false } } };

@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
   activeLanes,
+  boardRows,
+  customRows,
   enabled,
   FEATURES,
   featureList,
+  moveRow,
   openSettings,
   parseSettings,
   SettingsError,
@@ -50,6 +53,21 @@ describe("activeLanes", () => {
     const lanes = [{ name: "a" }, { name: "b", enabled: false }, { name: "c", enabled: true }];
     assert.deepEqual(activeLanes({ lanes }).map((l) => l.name), ["a", "c"]);
     assert.deepEqual(activeLanes({}), []);
+  });
+});
+
+describe("boardRows", () => {
+  it("lists the built-in rows first when the config leaves them out, then the config's rows in order", () => {
+    assert.deepEqual(boardRows({}), ["mine", "reviewing", "deferred", "team"]);
+    assert.deepEqual(boardRows({ rows: [{ name: "QA" }, "mine"] }), ["reviewing", "deferred", "team", { name: "QA" }, "mine"]);
+    assert.deepEqual(customRows({ rows: ["team", { name: "QA" }, { name: "Bots" }] }).map((row) => row.name), ["QA", "Bots"]);
+  });
+
+  it("moves a row before another one, or to the bottom", () => {
+    const rows = ["mine", "reviewing", { name: "QA" }, "team"];
+    assert.deepEqual(moveRow(rows, "QA", "mine"), [{ name: "QA" }, "mine", "reviewing", "team"]);
+    assert.deepEqual(moveRow(rows, "mine", null), ["reviewing", { name: "QA" }, "team", "mine"]);
+    assert.deepEqual(moveRow(rows, "team", "reviewing"), ["mine", "team", "reviewing", { name: "QA" }]);
   });
 });
 
@@ -121,6 +139,17 @@ describe("validateSettings", () => {
     ]);
     assert.match(errors.find((e) => e.path === "lanes[2].name").message, /used twice/);
     assert.match(errors.find((e) => e.path === "features.darkMode").message, /teamQueue/);
+  });
+
+  it("checks rows", () => {
+    assert.deepEqual(validateSettings({ rows: ["team", { name: "QA", label: "needs-qa", author: "bot", repo: "a/b", branch: "x", base: "y" }] }), []);
+    const errors = validateSettings({
+      rows: ["mine", "mine", "boss", { name: "QA" }, { name: "QA" }, { name: "team" }, { label: "x" }, 3, { name: "X", color: "#fff", author: 5 }],
+    });
+    assert.deepEqual(paths(errors), ["rows[1]", "rows[2]", "rows[4].name", "rows[5].name", "rows[6].name", "rows[7]", "rows[8].author", "rows[8].color"]);
+    assert.match(errors[0].message, /listed twice/);
+    assert.match(errors[3].message, /built-in row/);
+    assert.deepEqual(paths(validateSettings({ rows: "mine" })), ["rows"]);
   });
 
   it("refuses a config that is not an object", () => {

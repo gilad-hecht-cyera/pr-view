@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { splitDeferred } from "../src/defer.mjs";
 import { buildModel } from "../src/model.mjs";
+import { splitRows } from "../src/moves.mjs";
 import { CONTENT_SECURITY_POLICY, favicon, render } from "../src/render.mjs";
 import { FEATURES } from "../src/settings.mjs";
 import { renderSettings } from "../src/settings-page.mjs";
@@ -251,14 +252,14 @@ describe("stacks", () => {
     const base = mine("k/1", "main", 1, { isDraft: true });
     const stacked = mine("k/2", "k/1", 2);
     const html = page([base, stacked]);
-    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${stacked.number}" data-stacked-on="o/r#${base.number}">`));
-    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${base.number}">`));
+    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${stacked.number}" data-stacked-on="o/r#${base.number}"[ >]`));
+    assert.match(html, new RegExp(`<article class="card" data-pr="o/r#${base.number}"[ >]`));
     assert.deepEqual(underBase(html), []);
   });
 
   it("draws the arrow layer in Mine only when a PR is stacked", () => {
     const stackedPage = page([mine("d/1", "main", 1), mine("d/2", "d/1", 2)]);
-    assert.match(stackedPage, /<section class="group mine">\s*<svg class="stack-links"[^>]*>.*<marker id="stack-head"/);
+    assert.match(stackedPage, /<section class="group mine"[^>]*>\s*<svg class="stack-links"[^>]*>.*<marker id="stack-head"/);
     assert.equal(stackedPage.match(/class="stack-links"/g).length, 1);
     assert.doesNotMatch(page([mine("d/3", "main", 1)]), /class="stack-links"/);
   });
@@ -276,5 +277,75 @@ describe("stacks", () => {
     const a = mine("c/a", "c/b", 1);
     const b = mine("c/b", "c/a", 2);
     assert.deepEqual(order(page([a, b]), "review").sort(), [a.number, b.number].sort());
+  });
+});
+
+describe("custom rows", () => {
+  const attention = pr({ author: user(ME), reviewDecision: "CHANGES_REQUESTED", labels: { nodes: [{ name: "needs-qa", color: "ffffff" }] } });
+  const home = pr({ author: user(ME) });
+  const review = pr({ reviewRequests: { nodes: [{ requestedReviewer: user(ME) }] } });
+  const model = buildModel({ viewer, results: { mine: [attention, home], requested: [review], team: [pr()] } });
+  const config = { rows: ["reviewing", { name: "QA <b>", label: "needs-qa" }, "mine", { name: "Later" }, "team"] };
+  const page = (cfg, moved = () => undefined) => render(splitRows(model, moved, cfg), cfg);
+  const rowOrder = (html) => [...html.matchAll(/<(?:section|details) class="group[^"]*" data-row="([^"]+)"/g)].map((m) => m[1]);
+  const group = (html, row) => html.match(new RegExp(`<details class="group custom" data-row="${row}"[\\s\\S]*?</details>`))[0];
+
+  it("shows the rows in the configured order, with draggable titles", () => {
+    const html = page(config);
+    assert.deepEqual(rowOrder(html), ["reviewing", "QA &lt;b&gt;", "mine", "Later", "team"]);
+    for (const row of ["mine", "reviewing", "team", "QA &lt;b&gt;", "Later"]) assert.match(html, new RegExp(`<h2 class="group-title" draggable="true" data-drag-row="${row}"`));
+    assert.doesNotMatch(html, /QA <b>/);
+  });
+
+  it("shows a custom row's cards with their column, its filter, and a hint when it is empty", () => {
+    const html = page(config, (key) => (key === `o/r#${review.number}` ? "Later" : undefined));
+    const qa = group(html, "QA &lt;b&gt;");
+    assert.match(qa, /open>/);
+    assert.match(qa, /Filter: label needs-qa/);
+    assert.match(qa, new RegExp(`<article class="card col-attention" data-pr="o/r#${attention.number}" draggable="true" data-home="mine">`));
+    assert.match(qa, /<span class="col-chip">Needs you<\/span>/);
+    assert.match(qa, /data-agent-pr=/);
+    assert.match(group(html, "Later"), /You haven't reviewed/);
+    assert.match(group(page(config), "Later"), /Drag cards here/);
+  });
+
+  it("still counts PRs in custom rows in the header and the tab title", () => {
+    const html = page(config, (key) => (key === `o/r#${review.number}` ? "Later" : undefined));
+    assert.match(html, /<title>PReView · 1 to review<\/title>/);
+    assert.match(html, /stat stat-attention"><b>1<\/b>/);
+    assert.match(html, /Reviewing <span>0<\/span>/);
+  });
+
+  it("says where my PRs went when none are left in Mine", () => {
+    const html = page(config, (key) => (key === `o/r#${home.number}` ? "Later" : undefined));
+    assert.match(html, /All your open PRs are in other rows\./);
+  });
+
+  it("leaves out custom rows and dragging when Custom rows is off, but keeps the order", () => {
+    const off = { ...config, features: { customRows: false } };
+    const html = page(off);
+    assert.deepEqual(rowOrder(html), ["reviewing", "mine", "team"]);
+    assert.doesNotMatch(html, /draggable="true"|data-home=|class="group custom"|drag a card/);
+    assert.match(html, new RegExp(`data-pr="o/r#${attention.number}"`));
+  });
+
+  it("keeps deferred cards out of dragging", () => {
+    const html = render({ ...splitRows(model, () => undefined, {}), deferred: [{ card: model.mine[1], kind: "mine", until: "2026-12-23T00:00:00.000Z" }] }, {});
+    const deferred = html.match(/<details class="group deferred"[\s\S]*?<\/details>/)[0];
+    assert.doesNotMatch(deferred, /<article[^>]*draggable/);
+  });
+});
+
+describe("renderSettings rows", () => {
+  it("lists every row in board order, with fields for custom rows", () => {
+    const html = renderSettings({ rows: [{ name: "QA", label: "needs-qa" }, "team"] });
+    const table = html.match(/<tbody id="rows">[\s\S]*?<\/tbody>/)[0];
+    const entries = [...table.matchAll(/<tr class="board-row(?: custom)?"(?: data-builtin="(\w+)")?>/g)].map((m) => m[1] ?? "custom");
+    assert.deepEqual(entries, ["mine", "reviewing", "deferred", "custom", "team"]);
+    assert.match(html, /data-row-field="name" type="text" value="QA"/);
+    assert.match(html, /data-row-field="label" type="text" value="needs-qa"/);
+    assert.match(html, /<template id="row-template"><tr class="board-row custom">/);
+    const data = JSON.parse(html.match(/id="settings-data">([\s\S]*?)<\/script>/)[1]);
+    assert.deepEqual(data.defaultRows, ["mine", "reviewing", "deferred", "team"]);
   });
 });

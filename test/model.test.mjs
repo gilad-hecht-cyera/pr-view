@@ -5,6 +5,7 @@ import {
   ciState,
   classifyMine,
   classifyReviewing,
+  matchesRule,
   matchLane,
   myReview,
   parseTitle,
@@ -189,6 +190,22 @@ describe("helpers", () => {
     assert.equal(timeUntil("2026-12-03T12:45:00Z", now), "45m");
     assert.equal(timeUntil("2026-12-04T12:00:00Z", now), "24h");
     assert.equal(timeUntil("2026-12-06T12:00:00Z", now), "3d");
+  });
+});
+
+describe("matchesRule", () => {
+  const p = pr({ author: user("Dependabot"), headRefName: "deps/bump", baseRefName: "release/1", repository: { nameWithOwner: "acme/web", name: "web" }, labels: { nodes: [{ name: "deps" }] } });
+
+  it("matches when any of the rule's filters matches", () => {
+    for (const rule of [{ branch: "deps/" }, { label: "deps" }, { base: "release/" }, { author: "dependabot" }, { repo: "acme/web" }, { label: "nope", repo: "web" }]) {
+      assert.equal(matchesRule(p, rule), true, JSON.stringify(rule));
+    }
+  });
+
+  it("needs the exact label and author, and matches nothing without filters", () => {
+    for (const rule of [{}, { label: "dep" }, { author: "dependabot[bot]" }, { repo: "acme/core" }, { name: "x" }]) {
+      assert.equal(matchesRule(p, rule), false, JSON.stringify(rule));
+    }
   });
 });
 
