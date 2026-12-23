@@ -78,7 +78,12 @@ function core(card, role) {
 }
 
 export function cardJson(card, role) {
-  return { ...core(card, role), column: card.column ?? null, ...(card.lane ? { lane: card.lane } : {}) };
+  return {
+    ...core(card, role),
+    column: card.column ?? null,
+    ...(card.lane ? { lane: card.lane } : {}),
+    ...(card.stackedOn ? { stackedOn: prKey({ repository: card.pr.repository, number: card.stackedOn }) } : {}),
+  };
 }
 
 export function boardJson(model, meta = {}, deferredUntil = () => null) {

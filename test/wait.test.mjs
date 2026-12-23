@@ -283,6 +283,27 @@ describe("runCommand", () => {
     assert.equal(await runCommand("add", [], {}, { fetch: impl, out: o.out }), EXIT.error);
   });
 
+  it("defers and undefers a PR with JSON POSTs", async () => {
+    const seen = [];
+    const impl = async (url, init) => {
+      seen.push([url, init.method, JSON.parse(init.body)]);
+      return { ok: true, status: 200, json: async () => ({ key: "o/r#1" }) };
+    };
+    const o = capture();
+    assert.equal(await runCommand("defer", ["https://github.com/o/r/pull/1"], {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.equal(await runCommand("defer", ["o/r#1"], { days: "2.5" }, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.equal(await runCommand("undefer", ["o/r#1"], {}, { fetch: impl, out: o.out }), EXIT.ok);
+    assert.deepEqual(seen, [
+      ["http://localhost:7878/api/defer", "POST", { pr: "o/r#1" }],
+      ["http://localhost:7878/api/defer", "POST", { pr: "o/r#1", days: 2.5 }],
+      ["http://localhost:7878/api/undefer", "POST", { pr: "o/r#1" }],
+    ]);
+    assert.equal(await runCommand("defer", ["o/r#1"], { days: "soon" }, { fetch: impl, out: o.out }), EXIT.error);
+    assert.match(o.json().error, /--days soon/);
+    assert.equal(await runCommand("undefer", [], {}, { fetch: impl, out: o.out }), EXIT.error);
+    assert.equal(seen.length, 3);
+  });
+
   it("reads settings, and sets or unsets keys with one PUT of the whole file", async () => {
     const seen = [];
     let current = { pollSeconds: 60, lanes: [{ name: "auto-improve" }], features: { jira: false } };

@@ -36,6 +36,7 @@ const { values, positionals } = parseArgs({
     kind: { type: "string", short: "k" },
     boot: { type: "string" },
     role: { type: "string" },
+    days: { type: "string", short: "d" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -47,6 +48,8 @@ pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
 pr-view add <pr>                     request your own review so the PR shows up on the board
+pr-view defer <pr> [--days 3]        hide the PR in Deferred, without notifications, for a few days
+pr-view undefer <pr>                 bring a deferred PR back to the board
 pr-view settings [set key=value... | unset key...]   read or change config.json, e.g. set features.teamQueue=false
 
 serve: serves the board at http://localhost:<port>. GitHub is polled in the background,

@@ -236,6 +236,15 @@ describe("boardJson", () => {
     assert.equal(b.prs[0].myReview, undefined);
     assert.equal(b.prs[1].myReview.reviewed, false);
   });
+
+  it("gives each stacked PR of mine the key of its base", () => {
+    const base = pr({ author: user(ME), headRefName: "s/1", baseRefName: "main" });
+    const stacked = pr({ author: user(ME), headRefName: "s/2", baseRefName: "s/1" });
+    const b = boardJson(buildModel({ viewer, results: { mine: [base, stacked] } }));
+    const byNum = Object.fromEntries(b.prs.map((p) => [p.number, p]));
+    assert.equal(byNum[stacked.number].stackedOn, `o/r#${base.number}`);
+    assert.equal("stackedOn" in byNum[base.number], false);
+  });
 });
 
 async function serve(deps) {

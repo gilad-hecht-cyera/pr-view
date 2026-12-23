@@ -231,6 +231,8 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/settings`            | Settings, features with their state, unknown keys    |
 | `PUT /api/settings`            | Replaces the settings with the JSON body             |
 
+In `/api/prs`, each of my PRs stacked on another of mine has `stackedOn`, the base PR's key (`owner/repo#n`), and each deferred PR has `deferredUntil`.
+
 A `PUT /api/settings` with bad values gets a 400 with `errors`: a list of `{ path, message }`, such as `{ "path": "lanes[0].name", "message": "is required" }`. Nothing is saved.
 
 `/api/pr` options:
@@ -271,6 +273,8 @@ pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
 pr-view add <pr>
+pr-view defer <pr> [--days 3]
+pr-view undefer <pr>
 pr-view settings [set <key>=<value>... | unset <key>...]
 ```
 
