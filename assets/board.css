@@ -275,6 +275,8 @@ a.jira-comments:hover { color: var(--text); }
 .add { color: var(--ok); } .del { color: var(--bad); }
 .threads { color: var(--warn); font-weight: 600; }
 .stack { font-family: var(--mono); color: var(--info); }
+.copy.branch { font: 11px var(--mono); color: var(--muted); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.copy.branch:hover { color: var(--text); }
 .card.under-base { margin-top: 12px; }
 .group.mine { position: relative; }
 .group.mine:has(.stack-links) .board { column-gap: 28px; }

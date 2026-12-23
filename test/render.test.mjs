@@ -71,6 +71,13 @@ describe("render with features", () => {
     assert.match(html, /<kbd>r<\/kbd> refresh/);
   });
 
+  it("shows each card's branch as a copy button, escaped", () => {
+    const branchy = pr({ author: user(ME), headRefName: `me/ABC-1/"x"<y>` });
+    const html = render(buildModel({ viewer, results: { mine: [branchy] } }, {}), {});
+    assert.match(html, /class="copy branch" data-copy="me\/ABC-1\/&quot;x&quot;&lt;y&gt;" title="Copy branch me\/ABC-1\/&quot;x&quot;&lt;y&gt;">me\/ABC-1\/&quot;x&quot;&lt;y&gt;<\/button>/);
+    assert.match(html, /<dt><kbd>b<\/kbd><\/dt><dd>Copy the branch name<\/dd>/);
+  });
+
   it("marks team rows with their PR so the keyboard can reach them", () => {
     assert.match(board({}), /<li class="row" data-pr="o\/r#\d+">/);
   });
@@ -86,7 +93,7 @@ describe("render with features", () => {
   it("keeps Jira keys as copy buttons until the Jira preview is turned on", () => {
     const html = board({});
     assert.doesNotMatch(html, /data-jira=|id="jira-pop"/);
-    assert.match(html, /Click a PR number or Jira key to copy it/);
+    assert.match(html, /Click a PR number, Jira key or branch to copy it/);
   });
 
   it("makes Jira keys open the preview panel when it is on", () => {

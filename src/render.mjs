@@ -200,6 +200,7 @@ function card(c, ctx) {
     until ? backIn(until, now) : "",
     `<span class="diff"><b class="add">+${pr.additions}</b><b class="del">−${pr.deletions}</b></span>`,
     `<span>${esc(relativeTime(pr.updatedAt))}</span>`,
+    pr.headRefName ? `<button type="button" class="copy branch" data-copy="${esc(pr.headRefName)}" title="Copy branch ${esc(pr.headRefName)}">${esc(pr.headRefName)}</button>` : "",
     c.unresolved ? `<span class="threads" title="Unresolved review threads">● ${c.unresolved} open</span>` : "",
     c.stackedOn ? `<span class="stack" title="Base branch ${esc(pr.baseRefName)}">⤷ on #${c.stackedOn}</span>` : "",
     pr.mergeable === "CONFLICTING" ? `<span class="conflict">conflicts</span>` : "",
@@ -401,7 +402,7 @@ ${enabled(config, "keyboard") ? keysDialog(config) + KEYS_HINT : ""}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>${jiraPreviewOn(config) ? "Click a PR number to copy it, a Jira key to preview it (⌥ copies)" : "Click a PR number or Jira key to copy it"} · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh${enabled(config, "keyboard") ? " · <kbd>?</kbd> keyboard" : ""}</span>
+  <span>${jiraPreviewOn(config) ? "Click a PR number or branch to copy it, a Jira key to preview it (⌥ copies)" : "Click a PR number, Jira key or branch to copy it"} · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh${enabled(config, "keyboard") ? " · <kbd>?</kbd> keyboard" : ""}</span>
 </footer>
 </body>
 </html>
@@ -428,6 +429,7 @@ function keysDialog(config) {
     [["↵", "o"], "Open the PR"],
     [["y"], "Copy the PR number"],
     on("jira", [["Y"], "Copy the Jira key"]),
+    [["b"], "Copy the branch name"],
     on("sendToAgent", [["s"], "Send to agent (✦)"]),
     on("defer", [["d"], "Defer: j k or 1–4 to pick, ↵ to confirm"]),
     on("defer", [["u"], "Bring a deferred PR back"]),

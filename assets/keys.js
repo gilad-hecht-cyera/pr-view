@@ -103,6 +103,7 @@ export function setUpKeys(actions) {
     if (cursor) {
       parts.push(["↵", "open"], ["y", "copy #"]);
       if (cursor.querySelector(".copy.jira")) parts.push(["Y", "copy key"]);
+      if (cursor.querySelector(".copy.branch")) parts.push(["b", "copy branch"]);
       if (cursor.querySelector("[data-agent-pr]")) parts.push(["s", "agent"]);
       if (cursor.querySelector("[data-defer-pr]")) parts.push(["d", "defer"]);
       if (cursor.querySelector("[data-undefer-pr]")) parts.push(["u", "bring back"]);
@@ -216,6 +217,7 @@ export function setUpKeys(actions) {
       o: () => press("a.title"),
       y: () => press(".copy.num"),
       Y: () => press(".copy.jira", "No Jira key on this PR"),
+      b: () => press(".copy.branch", "No branch shown for this PR"),
       s: () => press("[data-agent-pr]", "Nothing to send to an agent on this PR"),
       d: () => press("[data-defer-pr]", "This PR can't be deferred here"),
       u: () => press("[data-undefer-pr]", "This PR isn't deferred"),

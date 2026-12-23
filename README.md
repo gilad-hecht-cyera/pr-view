@@ -62,7 +62,7 @@ On each card:
 - Avatars are ringed by review state: green ✓ approved, red ± changes, grey … commented, dashed amber ? requested. Bots are small and grey.
 - Hover an avatar to see who it is and when they reviewed.
 - A coloured dot shows CI state. Stacked PRs show `⤷ on #N`, sit together in their column with the base on top, and an arrow runs from each base to the PR stacked on it.
-- Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover). With [Jira preview](#jira-preview) on, clicking the Jira key opens the issue in a popover instead, and ⌥-click copies it.
+- Click the PR number, the Jira key or the branch name (in the bottom row) to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover). With [Jira preview](#jira-preview) on, clicking the Jira key opens the issue in a popover instead, and ⌥-click copies it.
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
 - My PRs with something to fix (changes requested, threads waiting on me, failing CI or conflicts) show ✦. See [Send to agent](#send-to-agent).
@@ -79,6 +79,7 @@ The board works without a mouse. Press `?` to see every key. A bar in the bottom
 | `gg` `G`      | First or last card (`Home` and `End` too)                   |
 | `↵` `o`       | Open the PR                                                 |
 | `y` `Y`       | Copy the PR number or the Jira key                          |
+| `b`           | Copy the branch name                                        |
 | `s`           | Send to agent (✦)                                           |
 | `d` `u`       | Defer, or bring a deferred PR back                          |
 | `D` `t`       | Open or close Deferred or the Team queue                    |
