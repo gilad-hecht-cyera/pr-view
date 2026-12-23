@@ -6,7 +6,7 @@ export const EXIT = { ok: 0, failed: 1, timeout: 2, error: 3 };
 const OUTCOME_EXIT = { met: EXIT.ok, failed: EXIT.failed, timeout: EXIT.timeout };
 export const WAIT_CHUNK_MS = 4 * 60_000;
 
-export const COMMANDS = ["wait", "status", "comments", "events", "prs", "add", "settings"];
+export const COMMANDS = ["wait", "status", "comments", "events", "prs", "add", "defer", "undefer", "settings"];
 
 export class CliError extends Error {}
 
@@ -33,6 +33,17 @@ async function getJson(fetchImpl, base, path, init) {
   const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
   if (!res.ok) throw new CliError(body.error ?? `HTTP ${res.status}`);
   return body;
+}
+
+function postJson(fetchImpl, base, path, body) {
+  return getJson(fetchImpl, base, path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+}
+
+function deferDays(raw) {
+  if (raw == null) return {};
+  const days = Number(raw);
+  if (!Number.isFinite(days)) throw new CliError(`Bad --days ${raw} (a number of days, e.g. 3)`);
+  return { days };
 }
 
 function detailPath(ref) {
@@ -124,8 +135,15 @@ export async function runCommand(command, args, opts, { fetch: fetchImpl = fetch
       return EXIT.ok;
     }
     if (command === "add") {
-      const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pr: prRef(args[0]).key }) };
-      print(await getJson(fetchImpl, base, "/api/review-request", init));
+      print(await postJson(fetchImpl, base, "/api/review-request", { pr: prRef(args[0]).key }));
+      return EXIT.ok;
+    }
+    if (command === "defer") {
+      print(await postJson(fetchImpl, base, "/api/defer", { pr: prRef(args[0]).key, ...deferDays(opts.days) }));
+      return EXIT.ok;
+    }
+    if (command === "undefer") {
+      print(await postJson(fetchImpl, base, "/api/undefer", { pr: prRef(args[0]).key }));
       return EXIT.ok;
     }
     if (command === "settings") {

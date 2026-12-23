@@ -176,6 +176,7 @@ async function swap() {
     restoreGroups();
     scheduleWake();
     paintAgent();
+    markJiraChips();
     watchStackLinks();
     keys.restore();
   };
@@ -523,6 +524,162 @@ function setUpDefer() {
   });
 }
 
+const jiraPop = document.getElementById("jira-pop");
+const jiraBody = document.getElementById("jira-body");
+const jiraKey = document.getElementById("jira-key");
+const jiraOpen = document.getElementById("jira-open");
+const jiraComments = document.getElementById("jira-comments");
+const JIRA_GAP = 8;
+const JIRA_FADE_MS = 160;
+let jiraShown = null;
+let jiraAnchor = null;
+let jiraHideTimer = null;
+
+function el(tag, props = {}, children = []) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function jiraImg(src, alt) {
+  return src ? el("img", { className: "jira-icon", src, alt, referrerPolicy: "no-referrer" }) : "";
+}
+
+function jiraSetup(steps) {
+  const step = (command) => {
+    const button = el("button", { type: "button", className: "copy cmd", title: "Copy", textContent: command });
+    button.dataset.copy = command;
+    return el("li", {}, [button]);
+  };
+  return el("ol", { className: "jira-setup" }, steps.map(step));
+}
+
+function jiraError(body, status) {
+  const parts = [el("p", { className: "jira-error", textContent: body.error ?? "HTTP " + status })];
+  if (body.setup) parts.push(el("p", { textContent: "Run these in a terminal, then click the key again:" }), jiraSetup(body.setup));
+  if (body.setup || status === 403) {
+    parts.push(el("p", { className: "jira-hint" }, ["Or turn off Jira preview in ", el("a", { href: "/settings", textContent: "Settings" })]));
+  }
+  return parts;
+}
+
+function jiraIssue(issue) {
+  const meta = [
+    issue.status ? el("span", { className: "jira-status cat-" + (issue.status.category ?? "none"), textContent: issue.status.name }) : null,
+    issue.type ? el("span", { className: "jira-fact" }, [jiraImg(issue.typeIcon, ""), issue.type]) : null,
+    issue.priority ? el("span", { className: "jira-fact" }, [jiraImg(issue.priorityIcon, ""), issue.priority]) : null,
+    el("span", { className: "jira-fact", textContent: issue.assignee ?? "Unassigned" }),
+  ].filter(Boolean);
+  const description = el("div", { className: "jira-desc" });
+  if (issue.descriptionHtml) description.innerHTML = issue.descriptionHtml;
+  else description.append(el("p", { className: "jira-hint", textContent: "No description" }));
+  return [
+    el("h2", { id: "jira-summary", textContent: issue.summary }),
+    el("div", { className: "jira-meta" }, meta),
+    issue.labels.length ? el("div", { className: "jira-labels" }, issue.labels.map((l) => el("span", { className: "label", textContent: l }))) : "",
+    description,
+  ];
+}
+
+function placeJira() {
+  if (!jiraAnchor?.isConnected) jiraAnchor = document.querySelector('[data-jira="' + CSS.escape(jiraShown) + '"]');
+  if (!jiraAnchor) return;
+  const box = jiraAnchor.getBoundingClientRect();
+  const width = jiraPop.offsetWidth;
+  const height = jiraPop.offsetHeight;
+  const left = Math.max(JIRA_GAP, Math.min(box.left, innerWidth - width - JIRA_GAP));
+  const roomBelow = innerHeight - box.bottom - JIRA_GAP * 2;
+  const below = roomBelow >= height || roomBelow >= box.top - JIRA_GAP * 2;
+  const top = below ? box.bottom + JIRA_GAP : box.top - JIRA_GAP - height;
+  jiraPop.classList.toggle("above", !below);
+  jiraPop.style.left = scrollX + left + "px";
+  jiraPop.style.top = scrollY + top + "px";
+  jiraPop.style.transformOrigin = Math.round(box.left - left + box.width / 2) + "px " + (below ? "0" : "100%");
+}
+
+function showJiraBody(children) {
+  jiraBody.replaceChildren(...children);
+  jiraBody.scrollTop = 0;
+  placeJira();
+}
+
+async function openJira(chip) {
+  const key = chip.dataset.jira;
+  clearTimeout(jiraHideTimer);
+  jiraShown = key;
+  jiraAnchor = chip;
+  jiraKey.textContent = key;
+  jiraKey.dataset.copy = key;
+  jiraOpen.hidden = true;
+  jiraComments.hidden = true;
+  jiraPop.classList.remove("open");
+  jiraPop.hidden = false;
+  showJiraBody([el("p", { className: "jira-hint", textContent: "Loading " + key + "…" })]);
+  markJiraChips();
+  requestAnimationFrame(() => requestAnimationFrame(() => jiraShown === key && jiraPop.classList.add("open")));
+  const res = await fetch("/api/jira/" + encodeURIComponent(key), { cache: "no-store" }).catch((err) => err);
+  if (jiraShown !== key) return;
+  if (res instanceof Error) return showJiraBody(jiraError({ error: "pr-view server not reachable" }, 0));
+  const body = await res.json().catch(() => ({}));
+  if (jiraShown !== key) return;
+  if (!res.ok) return showJiraBody(jiraError(body, res.status));
+  if (body.url) {
+    jiraOpen.href = body.url;
+    jiraOpen.target = "jira:" + key;
+    jiraOpen.hidden = false;
+  }
+  showComments(key, body.comments);
+  showJiraBody(jiraIssue(body));
+}
+
+function showComments(key, comments) {
+  if (!comments) return;
+  const count = comments.count + " comment" + (comments.count === 1 ? "" : "s");
+  const latest = comments.latestAt ? ", latest" + (comments.latestBy ? " by " + comments.latestBy : "") + " " + ago(comments.latestAt) : "";
+  jiraComments.querySelector("span").textContent = count;
+  jiraComments.title = count + latest + (comments.url ? ". Open in Jira" : "");
+  if (comments.url) {
+    jiraComments.href = comments.url;
+    jiraComments.target = "jira:" + key;
+  } else jiraComments.removeAttribute("href");
+  jiraComments.hidden = false;
+}
+
+function closeJira() {
+  if (!jiraPop || !jiraShown) return;
+  jiraShown = null;
+  jiraAnchor = null;
+  jiraPop.classList.remove("open");
+  markJiraChips();
+  clearTimeout(jiraHideTimer);
+  jiraHideTimer = setTimeout(() => (jiraPop.hidden = true), JIRA_FADE_MS);
+}
+
+function markJiraChips() {
+  for (const chip of document.querySelectorAll("[data-jira]")) chip.classList.toggle("on", chip.dataset.jira === jiraShown);
+}
+
+function setUpJira() {
+  if (!jiraPop) return;
+  document.addEventListener("click", async (e) => {
+    const chip = e.target.closest("[data-jira]");
+    if (!chip) {
+      if (!jiraPop.contains(e.target) && !e.target.closest("dialog, .defer-menu")) closeJira();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.altKey) return chip.dataset.jira === jiraShown ? closeJira() : openJira(chip);
+    await copy(chip.dataset.jira);
+    showToast(chip.dataset.jira);
+  });
+  document.getElementById("jira-close").addEventListener("click", closeJira);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeJira();
+  });
+  window.addEventListener("resize", closeJira);
+}
+
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-copy]");
   if (!el) return;
@@ -546,6 +703,7 @@ paintBell();
 paintAgent();
 setUpAgent();
 setUpDefer();
+setUpJira();
 const keys = setUpKeys({ refresh: refreshNow, toast: showToast });
 watchStackLinks();
 connect();

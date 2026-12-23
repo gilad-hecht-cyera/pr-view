@@ -82,6 +82,51 @@ describe("render with features", () => {
     assert.match(html, /href="\/settings"/);
     assert.deepEqual(scripts(html), scripts(board({})));
   });
+
+  it("keeps Jira keys as copy buttons until the Jira preview is turned on", () => {
+    const html = board({});
+    assert.doesNotMatch(html, /data-jira=|id="jira-pop"/);
+    assert.match(html, /Click a PR number or Jira key to copy it/);
+  });
+
+  it("makes Jira keys open the preview panel when it is on", () => {
+    const html = board({ features: { jiraPreview: true } });
+    assert.match(html, /class="copy jira peek" data-jira="ABC-9"/);
+    assert.doesNotMatch(html, /class="copy jira" data-copy="ABC-9"/);
+    assert.match(html, /<div id="jira-pop" class="jira-pop"[^>]*hidden>/);
+    assert.match(html, /a Jira key to preview it \(⌥ copies\)/);
+  });
+
+  it("leaves out the preview when Jira keys are off", () => {
+    const html = board({ features: { jira: false, jiraPreview: true } });
+    assert.doesNotMatch(html, /data-jira=|id="jira-pop"|preview it/);
+  });
+
+  it("colours a loaded Jira key by issue type, with its icon and a flag for high priority", () => {
+    const issues = {
+      "ABC-9": { key: "ABC-9", summary: "Crash <on> save", type: "Bug", tone: "bug", typeIcon: "https://j/bug.svg", priority: "Highest", priorityIcon: "https://j/highest.svg", status: { name: "To Do" } },
+    };
+    const config = { features: { jiraPreview: true } };
+    const html = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: (key) => issues[key] ?? null });
+    assert.match(html, /class="copy jira peek tone-bug" data-jira="ABC-9" title="Bug · To Do: Crash &lt;on&gt; save \(⌥-click copies\)"><img class="jira-icon" src="https:\/\/j\/bug.svg"[^>]*>ABC-9<img class="jira-icon" src="https:\/\/j\/highest.svg" alt="Highest priority"/);
+    issues["ABC-9"] = { ...issues["ABC-9"], priority: "Medium", typeIcon: null };
+    const calm = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: (key) => issues[key] ?? null });
+    assert.match(calm, /data-jira="ABC-9" title="[^"]*"><i class="jira-dot" aria-hidden="true"><\/i>ABC-9<\/button>/);
+    assert.doesNotMatch(calm, /<a class="jira-comments"|<span class="jira-comments"/);
+  });
+
+  it("links a loaded Jira key's comment count to the latest comment", () => {
+    const comments = { count: 2, url: "https://j/browse/ABC-9?focusedCommentId=7", latestAt: "2026-12-22T19:00:00.000Z", latestBy: "Bo <x>" };
+    const config = { features: { jiraPreview: true } };
+    const issue = { key: "ABC-9", summary: "s", type: "Task", tone: "task", comments };
+    const html = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, {
+      jiraIssue: () => issue,
+      now: Date.parse("2026-12-22T21:00:00.000Z"),
+    });
+    assert.match(html, /<a class="jira-comments" href="https:\/\/j\/browse\/ABC-9\?focusedCommentId=7" target="jira:ABC-9" title="2 comments, latest by Bo &lt;x&gt; 2h ago. Open in Jira"><svg class="comment-icon"[^>]*>.*?<\/svg>2<\/a>/);
+    const bare = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: () => ({ ...issue, comments: { ...comments, url: null } }) });
+    assert.match(bare, /<span class="jira-comments" title="2 comments, latest by Bo &lt;x&gt; [^"]*">/);
+  });
 });
 
 describe("renderSettings", () => {
@@ -111,6 +156,8 @@ describe("renderSettings", () => {
     for (const f of FEATURES) assert.match(html, new RegExp(`data-feature="${f.key}" data-default="${f.default}"`));
     assert.match(html, /data-feature="teamQueue" data-default="true" >/);
     assert.match(html, /data-feature="jira" data-default="true" checked>/);
+    assert.match(html, /data-feature="jiraPreview" data-default="false" >/);
+    assert.match(html, /brew install acli/);
   });
 
   it("fills lanes, labels and notify from the config, escaped", () => {

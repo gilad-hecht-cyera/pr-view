@@ -70,12 +70,59 @@ function avatarMini(viewer) {
   return `<img class="me-mini" src="${esc(viewer.avatarUrl)}" alt="" referrerpolicy="no-referrer">`;
 }
 
-function jiraChip(key, config) {
+const HOT_PRIORITY = /highest|high|critical|blocker/i;
+
+function jiraPeek(key, issue) {
+  if (!issue) {
+    return `<button type="button" class="copy jira peek" data-jira="${esc(key)}" title="Show ${esc(key)} (⌥-click copies)">${esc(key)}</button>`;
+  }
+  const icon = issue.typeIcon
+    ? `<img class="jira-icon" src="${esc(issue.typeIcon)}" alt="" referrerpolicy="no-referrer">`
+    : `<i class="jira-dot" aria-hidden="true"></i>`;
+  const hot = issue.priorityIcon && HOT_PRIORITY.test(issue.priority ?? "")
+    ? `<img class="jira-icon" src="${esc(issue.priorityIcon)}" alt="${esc(issue.priority)} priority" referrerpolicy="no-referrer">`
+    : "";
+  const tip = `${issue.type ?? "Issue"}${issue.status ? ` · ${issue.status.name}` : ""}: ${issue.summary} (⌥-click copies)`;
+  return `<button type="button" class="copy jira peek tone-${esc(issue.tone)}" data-jira="${esc(key)}" title="${esc(tip)}">${icon}${esc(key)}${hot}</button>`;
+}
+
+const COMMENT_ICON = `<svg class="comment-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 3.25h10.5v7.5H7.5l-3 2.5v-2.5H2.75z"/></svg>`;
+
+function commentsTip(comments, now) {
+  const count = `${comments.count} comment${comments.count === 1 ? "" : "s"}`;
+  const latest = comments.latestAt ? `, latest${comments.latestBy ? ` by ${comments.latestBy}` : ""} ${relativeTime(comments.latestAt, now)}` : "";
+  return `${count}${latest}${comments.url ? ". Open in Jira" : ""}`;
+}
+
+function jiraComments(issue, now) {
+  const comments = issue?.comments;
+  if (!comments) return "";
+  const inner = `${COMMENT_ICON}${comments.count}`;
+  const tip = esc(commentsTip(comments, now));
+  return comments.url
+    ? `<a class="jira-comments" href="${esc(comments.url)}" target="jira:${esc(issue.key)}" title="${tip}">${inner}</a>`
+    : `<span class="jira-comments" title="${tip}">${inner}</span>`;
+}
+
+function jiraChip(key, { config, jiraIssue = () => null, now }) {
   if (!key || !enabled(config, "jira")) return "";
   const link = config.jiraBaseUrl
     ? `<a class="jira-go" href="${esc(config.jiraBaseUrl.replace(/\/$/, ""))}/browse/${esc(key)}" target="jira:${esc(key)}" title="Open in Jira">↗</a>`
     : "";
-  return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
+  if (!jiraPreviewOn(config)) {
+    return `<span class="jira-wrap"><button type="button" class="copy jira" data-copy="${esc(key)}" title="Copy ${esc(key)}">${esc(key)}</button>${link}</span>`;
+  }
+  const issue = jiraIssue(key);
+  return `<span class="jira-wrap">${jiraPeek(key, issue)}${link}${jiraComments(issue, now)}</span>`;
+}
+
+const JIRA_POPOVER = `<div id="jira-pop" class="jira-pop" role="dialog" aria-labelledby="jira-summary" hidden>
+  <header><button type="button" id="jira-key" class="copy jira" data-copy="" title="Copy key"></button><a id="jira-open" class="jira-open" title="Open in Jira" hidden>Open in Jira ↗</a><a id="jira-comments" class="jira-comments" hidden>${COMMENT_ICON}<span></span></a><span class="spacer"></span><button type="button" id="jira-close" class="jira-close" title="Close (Esc)" aria-label="Close">✕</button></header>
+  <div id="jira-body" class="jira-body"></div>
+</div>`;
+
+export function jiraPreviewOn(config) {
+  return enabled(config, "jira") && enabled(config, "jiraPreview");
 }
 
 function needsAgent(c) {
@@ -133,7 +180,8 @@ function deferMenu(config) {
   return `<div id="defer-menu" class="defer-menu" role="menu" aria-label="Defer for" hidden><span>Defer for</span>${choices.join("")}</div>`;
 }
 
-function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
+function card(c, ctx) {
+  const { config, viewer, kind, until, now, isUnderBase = false } = ctx;
   const { pr, title } = c;
   const hide = new Set(config.hideLabels ?? []);
   const labels = (pr.labels?.nodes ?? [])
@@ -164,7 +212,7 @@ function card(c, { config, viewer, kind, until, now, isUnderBase = false }) {
   return `<article class="card${c.ci === "fail" ? " is-failing" : ""}${isUnderBase ? " under-base" : ""}" data-pr="${esc(prKey(pr))}"${stackedOn}>
   <div class="top">
     <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
-    ${jiraChip(title.jira, config)}
+    ${jiraChip(title.jira, ctx)}
     <span class="spacer"></span>
     <span class="repo">${esc(pr.repository.name)}</span>
     ${ci}
@@ -239,7 +287,7 @@ function teamRow(c, ctx) {
   const { pr, title } = c;
   return `<li class="row" data-pr="${esc(prKey(pr))}">
   <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
-  ${jiraChip(title.jira, ctx.config)}
+  ${jiraChip(title.jira, ctx)}
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
   <span class="spacer"></span>
   ${avatar(pr.author, { role: "author" })}
@@ -265,10 +313,10 @@ export function favicon(pending = 0) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d8adff"/><stop offset="1" stop-color="#82aaff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><g fill="none" stroke="#16141f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="18" cy="46" r="6"/><circle cx="46" cy="46" r="6"/><path d="M18 24v16"/><path d="M46 40V28a8 8 0 0 0-8-8h-6"/><path d="M37 14l-6 6 6 6"/></g>${badge}</svg>`;
 }
 
-export function render(model, config = {}, { generatedAt = new Date(), version = "", now = Date.now() } = {}) {
+export function render(model, config = {}, { generatedAt = new Date(), version = "", now = Date.now(), jiraIssue } = {}) {
   const { viewer } = model;
   const deferred = model.deferred ?? [];
-  const ctx = { config, viewer, now };
+  const ctx = { config, viewer, now, jiraIssue };
   const noMine = deferred.some((d) => d.kind === "mine") ? "All your open PRs are deferred." : "No open PRs. Go write some code.";
 
   const lanes = model.laneNames
@@ -344,6 +392,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 
 ${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
 ${enabled(config, "defer") ? deferMenu(config) : ""}
+${jiraPreviewOn(config) ? JIRA_POPOVER : ""}
 ${enabled(config, "keyboard") ? keysDialog(config) + KEYS_HINT : ""}
 
 <footer class="legend">
@@ -352,7 +401,7 @@ ${enabled(config, "keyboard") ? keysDialog(config) + KEYS_HINT : ""}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>Click a PR number or Jira key to copy it · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh${enabled(config, "keyboard") ? " · <kbd>?</kbd> keyboard" : ""}</span>
+  <span>${jiraPreviewOn(config) ? "Click a PR number to copy it, a Jira key to preview it (⌥ copies)" : "Click a PR number or Jira key to copy it"} · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh${enabled(config, "keyboard") ? " · <kbd>?</kbd> keyboard" : ""}</span>
 </footer>
 </body>
 </html>

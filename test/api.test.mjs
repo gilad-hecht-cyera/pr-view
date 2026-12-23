@@ -12,6 +12,7 @@ import {
   refusalReason,
 } from "../src/api.mjs";
 import { createEventLog } from "../src/events.mjs";
+import { ACLI_INSTALL, JiraError } from "../src/jira.mjs";
 import { SettingsError, validateSettings } from "../src/settings.mjs";
 import { buildModel } from "../src/model.mjs";
 import { bot, ME, pr, review, user, viewer } from "./fixtures.mjs";
@@ -234,6 +235,15 @@ describe("boardJson", () => {
     assert.equal(b.prs[0].lane, "My PRs");
     assert.equal(b.prs[0].myReview, undefined);
     assert.equal(b.prs[1].myReview.reviewed, false);
+  });
+
+  it("gives each stacked PR of mine the key of its base", () => {
+    const base = pr({ author: user(ME), headRefName: "s/1", baseRefName: "main" });
+    const stacked = pr({ author: user(ME), headRefName: "s/2", baseRefName: "s/1" });
+    const b = boardJson(buildModel({ viewer, results: { mine: [base, stacked] } }));
+    const byNum = Object.fromEntries(b.prs.map((p) => [p.number, p]));
+    assert.equal(byNum[stacked.number].stackedOn, `o/r#${base.number}`);
+    assert.equal("stackedOn" in byNum[base.number], false);
   });
 });
 
@@ -582,6 +592,43 @@ describe("createApi", () => {
       assert.equal(wrong.status, 405);
       assert.match(wrong.body.error, /GET or PUT/);
     } finally {
+      api.close();
+    }
+  });
+
+  it("serves a Jira issue only when the Jira preview is on, with setup steps when acli is missing", async () => {
+    const raw = { key: "DL-1", fields: { summary: "Fix", labels: ["a"], status: { name: "To Do", statusCategory: { key: "new" } } } };
+    const asked = [];
+    const jira = {
+      view: async (key) => {
+        asked.push(key);
+        if (key === "DL-2") throw new JiraError(503, "No acli", ACLI_INSTALL);
+        if (key === "DL-3") throw new JiraError(404, "Issue does not exist");
+        return raw;
+      },
+    };
+    const on = { path: "c.json", current: { features: { jiraPreview: true }, jiraBaseUrl: "https://acme.atlassian.net/" } };
+    const off = await serve(deps({ jira }));
+    const api = await serve(deps({ jira, settings: on }));
+    try {
+      const refused = await off.get("/api/jira/DL-1");
+      assert.equal(refused.status, 403);
+      assert.match(refused.body.error, /features\.jiraPreview/);
+
+      const issue = await api.get("/api/jira/DL-1");
+      assert.equal(issue.status, 200);
+      assert.equal(issue.body.url, "https://acme.atlassian.net/browse/DL-1");
+      assert.deepEqual(issue.body.status, { name: "To Do", category: "new" });
+
+      const missing = await api.get("/api/jira/DL-2");
+      assert.equal(missing.status, 503);
+      assert.deepEqual(missing.body.setup, ACLI_INSTALL);
+      assert.equal((await api.get("/api/jira/DL-3")).status, 404);
+      assert.equal((await api.get("/api/jira/dl-1")).status, 404);
+      assert.equal((await api.get("/api/jira/DL-1;rm")).status, 404);
+      assert.deepEqual(asked, ["DL-1", "DL-2", "DL-3"]);
+    } finally {
+      off.close();
       api.close();
     }
   });

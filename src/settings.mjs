@@ -31,6 +31,12 @@ export const FEATURES = [
     default: true,
   },
   {
+    key: "jiraPreview",
+    label: "Jira preview",
+    description: "Colours Jira keys by issue type, and clicking one shows the issue's status, labels and description in a popover. ⌥-click copies the key. Needs acli, the Atlassian CLI, signed in: brew tap atlassian/homebrew-acli && brew install acli, then acli jira auth login --web.",
+    default: false,
+  },
+  {
     key: "sendToAgent",
     label: "Send to agent",
     description: "✦ on your PRs with something to fix builds a prompt from their open issues and starts Claude or Codex in your checkout, or copies the prompt.",
