@@ -153,6 +153,16 @@ function watchStackLinks() {
   if (group) stackLinksObserver.observe(group);
 }
 
+function nameCards(root) {
+  const used = new Set();
+  for (const card of root.querySelectorAll(".card[data-pr]")) {
+    const name = "pr-" + card.dataset.pr.replace(/[^\w-]/g, "-");
+    if (used.has(name)) continue;
+    used.add(name);
+    card.style.viewTransitionName = name;
+  }
+}
+
 async function swap() {
   const res = await fetch("/", { cache: "no-store" });
   if (!res.ok) return;
@@ -168,8 +178,15 @@ async function swap() {
     paintAgent();
     watchStackLinks();
   };
-  if (document.startViewTransition) document.startViewTransition(apply);
-  else apply();
+  if (!document.startViewTransition) return apply();
+  nameCards(document);
+  const transition = document.startViewTransition(() => {
+    nameCards(next);
+    apply();
+  });
+  transition.finished.finally(() => {
+    for (const card of document.querySelectorAll(".card[data-pr]")) card.style.viewTransitionName = "";
+  });
 }
 
 function readSeen() {
@@ -250,6 +267,14 @@ async function refreshNow() {
   live.refreshing = true;
   paint();
   await fetch("/refresh", { method: "POST" }).catch(() => {});
+}
+
+let lastPulse = 0;
+
+function pulseOnReturn() {
+  if (document.visibilityState !== "visible" || Date.now() - lastPulse < 3000) return;
+  lastPulse = Date.now();
+  fetch("/pulse", { method: "POST" }).catch(() => {});
 }
 
 const toast = Object.assign(document.createElement("div"), { className: "toast" });
@@ -605,6 +630,8 @@ document.addEventListener("click", async (e) => {
 });
 
 button.addEventListener("click", refreshNow);
+document.addEventListener("visibilitychange", pulseOnReturn);
+window.addEventListener("focus", pulseOnReturn);
 bell?.addEventListener("click", toggleBell);
 addForm?.addEventListener("submit", addPr);
 document.addEventListener("keydown", (e) => {

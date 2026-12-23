@@ -115,6 +115,7 @@ a { color: inherit; text-decoration: none; }
 .me-link:hover .me-gear, .me-link:focus-visible .me-gear { opacity: 1; transform: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
+::view-transition-group(*) { animation-duration: .35s; }
 .stats { display: flex; gap: 10px; flex-wrap: wrap; }
 .stat {
   display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px;

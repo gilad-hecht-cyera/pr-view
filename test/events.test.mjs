@@ -43,6 +43,28 @@ describe("createTracker", () => {
     assert.deepEqual(first, []);
   });
 
+  it("does not emit ready again when the merge state is unknown for a while", () => {
+    const p = approvedMine();
+    const unknown = { ...p, mergeStateStatus: "UNKNOWN" };
+    const steps = track({ mine: [p] }, { mine: [unknown] }, { mine: [unknown] }, { mine: [p] });
+    assert.deepEqual(steps.map(kinds), [[], [], [], []]);
+  });
+
+  it("emits ready when a PR that was not ready turns out mergeable after an unknown merge state", () => {
+    const p = approvedMine({ mergeStateStatus: "BLOCKED" });
+    const [, second, third] = track({ mine: [p] }, { mine: [{ ...p, mergeStateStatus: "UNKNOWN" }] }, { mine: [{ ...p, mergeStateStatus: "CLEAN" }] });
+    assert.deepEqual(second, []);
+    assert.deepEqual(kinds(third), ["ready"]);
+  });
+
+  it("drops ready during an unknown merge state once something else stops it", () => {
+    const p = approvedMine();
+    const failing = { ...p, mergeStateStatus: "UNKNOWN", commits: rollup("FAILURE") };
+    const [, second, third] = track({ mine: [p] }, { mine: [failing] }, { mine: [{ ...p, mergeStateStatus: "CLEAN" }] });
+    assert.deepEqual(kinds(second), ["ci_failed"]);
+    assert.deepEqual(kinds(third), ["ready", "ci_passed"]);
+  });
+
   it("emits ready once when an approved PR becomes mergeable", () => {
     const p = approvedMine({ commits: rollup("PENDING") });
     const green = { ...p, commits: rollup("SUCCESS") };

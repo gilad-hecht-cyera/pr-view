@@ -437,7 +437,7 @@ export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src https: data:",
+  "img-src 'self' https: data:",
   "connect-src 'self'",
   "form-action 'self'",
   "base-uri 'none'",

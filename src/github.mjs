@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 const PR_FIELDS = `
 fragment pr on PullRequest {
   id number title url isDraft createdAt updatedAt additions deletions
-  reviewDecision mergeable mergeStateStatus headRefName baseRefName headRefOid
+  reviewDecision headRefName baseRefName headRefOid
   repository { nameWithOwner name }
   author { __typename login avatarUrl(size: 64) }
   labels(first: 10) { nodes { name color } }
@@ -43,21 +43,20 @@ export const SEARCHES = {
 
 const LITE_FIELDS = `
 fragment lite on PullRequest {
-  id number updatedAt isDraft reviewDecision headRefOid
+  id number state updatedAt isDraft reviewDecision headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
 
-const MERGE_STATE = "... on PullRequest { mergeable mergeStateStatus }";
-// GitHub times out computing merge state for 50 team PRs at once; their details still carry it.
-const SEARCHES_WITHOUT_MERGE_STATE = new Set(["team"]);
-
-function liteSelection(key) {
-  return SEARCHES_WITHOUT_MERGE_STATE.has(key) ? "...lite" : `...lite ${MERGE_STATE}`;
-}
+// GitHub can time out computing mergeability even for a handful of PRs.
+// Keep these checks independent of membership and the rest of the card data.
+export const MERGE_QUERY = `query($ids: [ID!]!) {
+  rateLimit { cost remaining resetAt }
+  nodes(ids: $ids) { ... on PullRequest { id headRefOid mergeable mergeStateStatus } }
+}`;
 
 export function buildLiteQuery(searches) {
   const parts = Object.keys(searches).map(
-    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ${liteSelection(key)} } }`,
+    (key) => `${key}: search(query: $${key}, type: ISSUE, first: 50) { nodes { ...lite } }`,
   );
   const vars = Object.keys(searches).map((key) => `$${key}: String!`).join(", ");
   return `query(${vars}) {
@@ -73,6 +72,12 @@ export const DETAILS_QUERY = `query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on PullRequest { ...pr } }
 }
 ${PR_FIELDS}`;
+
+export const PULSE_QUERY = `query($ids: [ID!]!) {
+  rateLimit { cost remaining resetAt }
+  nodes(ids: $ids) { ... on PullRequest { ...lite } }
+}
+${LITE_FIELDS}`;
 
 const KEYCHAIN_SERVICE = "pr-view";
 
@@ -115,9 +120,14 @@ async function graphql(token, query, variables) {
     },
     body: JSON.stringify({ query, variables }),
   });
-  if (!res.ok) throw new Error(`GitHub API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw new GitHubError(res.status, `GitHub API ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = await res.json();
-  if (body.errors?.length) throw new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join("; ")}`);
+  if (body.errors?.length) {
+    throw Object.assign(new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join("; ")}`), {
+      errors: body.errors,
+      data: body.data,
+    });
+  }
   return body.data;
 }
 
@@ -127,27 +137,59 @@ function chunks(list, size) {
   return out;
 }
 
+function partialNodes(err) {
+  if (err.data && err.errors?.every((e) => e.type === "NOT_FOUND")) return err.data;
+  throw err;
+}
+
+const isOpen = (n) => n?.id && n.number && n.state === "OPEN";
+const rollupState = (n) => n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+const mergeInputs = (n) => [n.headRefOid, n.isDraft, n.reviewDecision, rollupState(n)].join(" ");
+
 export function createDashboardFetcher({
   token,
   searches = SEARCHES,
   extraQualifiers = "",
   fullEveryMs = 10 * 60_000,
   batchSize = 25,
+  mergeBatchSize = 10,
+  pulseBatchSize = 50,
   now = Date.now,
   request = (query, variables) => graphql(token, query, variables),
 }) {
   const details = new Map();
   let lastFull = -Infinity;
-  const stats = { rateLimit: null, fetched: 0, full: false };
+  let last = null;
+  const stats = { rateLimit: null, fetched: 0, full: false, pulse: false, closed: 0 };
 
-  async function fetchDashboard({ full = false } = {}) {
-    const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
-    const lite = await request(buildLiteQuery(searches), vars);
-    stats.rateLimit = lite.rateLimit ?? null;
-    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter((n) => n?.id && n.number)]));
+  async function refreshMergeState(ids) {
+    let data;
+    try {
+      data = await request(MERGE_QUERY, { ids });
+    } catch (err) {
+      if (!(err instanceof SyntaxError || [502, 503, 504].includes(err.status))) throw err;
+      console.warn(`Merge state unavailable for ${ids.length} PRs: ${err.message.split("\n")[0]}`);
+      data = { nodes: [] };
+    }
+    if (data.rateLimit) stats.rateLimit = data.rateLimit;
+    const states = new Map(data.nodes.filter(Boolean).map(node => [node.id, node]));
+    for (const id of ids) {
+      const pr = details.get(id);
+      if (!pr) continue;
+      const node = states.get(id);
+      // Never report a cached "ready to merge" if the check failed or the head moved.
+      const state = node?.headRefOid === pr.headRefOid ? node : null;
+      details.set(id, { ...pr, mergeable: state?.mergeable ?? "UNKNOWN", mergeStateStatus: state?.mergeStateStatus ?? "UNKNOWN" });
+    }
+  }
+
+  async function checkMergeState(ids) {
+    const batches = chunks([...ids].filter((id) => details.has(id)), mergeBatchSize);
+    for (const pair of chunks(batches, 2)) await Promise.all(pair.map(refreshMergeState));
+  }
+
+  async function syncDetails(found, doFull) {
     const seen = new Map(Object.values(found).flat().map((n) => [n.id, n]));
-
-    const doFull = full || now() - lastFull >= fullEveryMs;
     const changed = (n) => {
       const d = details.get(n.id);
       return !d || d.updatedAt !== n.updatedAt || d.headRefOid !== n.headRefOid;
@@ -156,19 +198,73 @@ export function createDashboardFetcher({
     for (const ids of chunks(stale, batchSize)) {
       const data = await request(DETAILS_QUERY, { ids });
       if (data.rateLimit) stats.rateLimit = data.rateLimit;
-      for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, pr);
+      for (const pr of data.nodes ?? []) if (pr?.id) details.set(pr.id, doFull ? pr : withKnownMergeState(pr));
     }
     if (doFull) lastFull = now();
     for (const id of details.keys()) if (!seen.has(id)) details.delete(id);
     stats.fetched = stale.length;
     stats.full = doFull;
-
-    const merged = (n) => (details.has(n.id) ? { ...details.get(n.id), ...n } : null);
-    const results = Object.fromEntries(Object.entries(found).map(([k, nodes]) => [k, nodes.map(merged).filter(Boolean)]));
-    return { viewer: lite.viewer, results };
   }
 
-  return Object.assign(fetchDashboard, { stats });
+  function withKnownMergeState(pr) {
+    const known = details.get(pr.id);
+    if (known?.headRefOid !== pr.headRefOid || !known.mergeStateStatus) return pr;
+    return { ...pr, mergeable: known.mergeable, mergeStateStatus: known.mergeStateStatus };
+  }
+
+  function result() {
+    const merged = (n) => (details.has(n.id) ? { ...details.get(n.id), ...n } : null);
+    const results = Object.fromEntries(Object.entries(last.found).map(([k, nodes]) => [k, nodes.map(merged).filter(Boolean)]));
+    return { viewer: last.viewer, results };
+  }
+
+  async function poll(full) {
+    const vars = Object.fromEntries(Object.entries(searches).map(([k, q]) => [k, `${q} ${extraQualifiers}`.trim()]));
+    const lite = await request(buildLiteQuery(searches), vars);
+    stats.rateLimit = lite.rateLimit ?? null;
+    const found = Object.fromEntries(Object.keys(searches).map((k) => [k, lite[k].nodes.filter(isOpen)]));
+    stats.pulse = false;
+    stats.closed = 0;
+    await syncDetails(found, full || now() - lastFull >= fullEveryMs);
+    // Check personal PRs every poll, and team PRs when new, changed or missing a result.
+    const check = new Set();
+    for (const [key, nodes] of Object.entries(found)) {
+      for (const { id } of nodes) {
+        const pr = details.get(id);
+        if (pr && (key !== "team" || !pr.mergeStateStatus || pr.mergeStateStatus === "UNKNOWN")) check.add(id);
+      }
+    }
+    await checkMergeState(check);
+    last = { viewer: lite.viewer, found };
+    return result();
+  }
+
+  async function pulse() {
+    const before = new Map(Object.values(last.found).flat().map((n) => [n.id, n]));
+    const live = new Map();
+    for (const ids of chunks([...before.keys()], pulseBatchSize)) {
+      const data = await request(PULSE_QUERY, { ids }).catch(partialNodes);
+      if (data.rateLimit) stats.rateLimit = data.rateLimit;
+      for (const n of data.nodes ?? []) if (n?.id) live.set(n.id, n);
+    }
+    const found = Object.fromEntries(
+      Object.entries(last.found).map(([k, nodes]) => [k, nodes.map((n) => live.get(n.id)).filter(isOpen)]),
+    );
+    const open = new Map(Object.values(found).flat().map((n) => [n.id, n]));
+    stats.pulse = true;
+    stats.closed = before.size - open.size;
+    await syncDetails(found, false);
+    const moved = [...open.values()].filter((n) => mergeInputs(n) !== mergeInputs(before.get(n.id))).map((n) => n.id);
+    await checkMergeState(moved);
+    last = { ...last, found };
+    return result();
+  }
+
+  async function fetchDashboard({ full = false, pulse: wantsPulse = false } = {}) {
+    return wantsPulse && last && !full ? pulse() : poll(full);
+  }
+
+  return Object.assign(fetchDashboard, { stats, canPulse: () => last != null });
 }
 
 const ACTOR = "author { __typename login }";
@@ -184,7 +280,7 @@ const DETAIL_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       ...pr
-      state merged
+      state merged mergeable mergeStateStatus
       checks: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { ${CHECK_NODES} } } } } }
       threads: reviewThreads(first: 100) {
         nodes {
