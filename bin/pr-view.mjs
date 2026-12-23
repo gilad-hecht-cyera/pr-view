@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildAgentPrompt, collectFailures, launchAgentSession, repoDir } from "../src/agent.mjs";
 import { createApi, refusalReason } from "../src/api.mjs";
+import { createJira, issueMeta } from "../src/jira.mjs";
 import { loadAssets, serveAsset } from "../src/assets.mjs";
 import { COMMANDS, runCommand } from "../src/cli.mjs";
 import { createDeferrals, splitDeferred } from "../src/defer.mjs";
 import { createEventLog, createTracker, DEFAULT_NOTIFY, describe, shouldNotify } from "../src/events.mjs";
 import { createDashboardFetcher, fetchJobLog, fetchPr, requestReview, resolveToken, SEARCHES } from "../src/github.mjs";
 import { buildModel } from "../src/model.mjs";
-import { CONTENT_SECURITY_POLICY, render } from "../src/render.mjs";
+import { CONTENT_SECURITY_POLICY, jiraPreviewOn, render } from "../src/render.mjs";
 import { enabled, openSettings } from "../src/settings.mjs";
 import { renderSettings } from "../src/settings-page.mjs";
 import { createStore } from "../src/store.mjs";
@@ -161,8 +162,22 @@ async function serve() {
     pollWaiters.clear();
   };
 
+  const jira = createJira({ onUpdate: () => broadcast(store.snapshot()) });
+  const pageVersion = (version) => version && `${version}.${jira.revision}`;
+  const pageSnapshot = (snap) => ({ ...snap, version: pageVersion(snap.version) });
+  const jiraIssue = (key) => {
+    const raw = jira.peek(key);
+    return raw && issueMeta(raw, config().jiraBaseUrl);
+  };
+  const warmJira = () => {
+    if (!jiraPreviewOn(config()) || !store.state.data) return;
+    const { mine, reviewing, team } = currentModel();
+    const keys = [...mine, ...reviewing, ...team].map((c) => c.title.jira).filter(Boolean);
+    jira.warm(keys).catch((err) => console.error(err));
+  };
+
   const broadcast = (snap) => {
-    const msg = `event: state\ndata: ${JSON.stringify(snap)}\n\n`;
+    const msg = `event: state\ndata: ${JSON.stringify(pageSnapshot(snap))}\n\n`;
     for (const res of clients) res.write(msg);
   };
 
@@ -197,6 +212,7 @@ async function serve() {
       if (snap.error) console.error(`refresh failed: ${snap.error}`);
       track(snap);
       broadcast(snap);
+      if (!snap.refreshing) warmJira();
       wakeWaiters(snap, meta);
     },
   });
@@ -211,6 +227,7 @@ async function serve() {
     store.setIntervalMs((next.pollSeconds ?? 60) * 1000);
     store.setPulseMs(pulseMs(next));
     for (const res of clients) res.write("event: settings\ndata: {}\n\n");
+    warmJira();
   });
   settings.watch();
 
@@ -224,6 +241,7 @@ async function serve() {
     settings,
     ...agentDeps(token, config),
     deferrals,
+    jira,
     refreshSoon: () => {
       store.refresh();
       for (const ms of [15_000, 45_000]) setTimeout(() => store.refresh(), ms).unref();
@@ -251,7 +269,8 @@ async function serve() {
         if (!(await store.ready())) throw new Error(store.state.error ?? "no data yet");
         const html = render(splitDeferred(currentModel(), deferredUntil), config(), {
           generatedAt: new Date(store.state.fetchedAt),
-          version: store.state.version,
+          version: pageVersion(store.state.version),
+          jiraIssue,
         });
         sendHtml(res, html);
         return;
@@ -266,7 +285,7 @@ async function serve() {
           "cache-control": "no-store",
           connection: "keep-alive",
         });
-        res.write(`retry: 3000\nevent: state\ndata: ${JSON.stringify(store.snapshot())}\n\n`);
+        res.write(`retry: 3000\nevent: state\ndata: ${JSON.stringify(pageSnapshot(store.snapshot()))}\n\n`);
         res.write(`event: hello\ndata: ${JSON.stringify({ boot, cursor: events.cursor })}\n\n`);
         if (url.searchParams.has("since")) {
           const since = url.searchParams.get("boot") === boot ? Number(url.searchParams.get("since")) || 0 : 0;

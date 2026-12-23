@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from "./agent.mjs";
 import { DEFAULT_DEFER_DAYS, isDeferDays, MAX_DEFER_DAYS } from "./defer.mjs";
 import { EVENT_KINDS, prKey } from "./events.mjs";
+import { issueJson, JIRA_KEY_PATH, JiraError } from "./jira.mjs";
 import { enabled, featureList, NOTIFY_ROLES, unknownKeys } from "./settings.mjs";
 import { parseDuration, UNTIL, waitFor } from "./wait.mjs";
 import { changesRequested, classifyMine, classifyReviewing, enrich, isApproved, isBot } from "./model.mjs";
@@ -265,6 +266,11 @@ function deferRequest(body, defaultDays) {
 }
 
 const NO_DEFERRALS = { until: () => null };
+const NO_JIRA = {
+  async view() {
+    throw new HttpError(503, "This server has no Jira connection");
+  },
+};
 
 function requireFeature(settings, key, label) {
   if (!enabled(settings.current, key)) throw new HttpError(403, `The ${label} feature is off: turn on features.${key} in /settings`);
@@ -300,6 +306,7 @@ export function createApi({
   agentPrompt,
   launchAgent,
   deferrals = NO_DEFERRALS,
+  jira = NO_JIRA,
   refreshSoon = () => {},
   nextPoll,
   now,
@@ -410,6 +417,14 @@ export function createApi({
       },
     },
     {
+      method: "GET",
+      path: JIRA_KEY_PATH,
+      async run(_url, [, key]) {
+        requireFeature(settings, "jiraPreview", "Jira preview");
+        return issueJson(await jira.view(key), settings.current.jiraBaseUrl);
+      },
+    },
+    {
       method: "POST",
       path: /^\/api\/defer$/,
       async run(_url, _match, req) {
@@ -438,9 +453,13 @@ export function createApi({
       if (!route) throw new HttpError(405, `Use ${matching.map((r) => r.method).join(" or ")} for ${url.pathname}`);
       sendJson(res, 200, await route.run(url, url.pathname.match(route.path), req, res));
     } catch (err) {
-      const status = err instanceof HttpError || (err.status >= 400 && err.status < 500) ? err.status : 502;
+      const status = err instanceof HttpError || err instanceof JiraError || (err.status >= 400 && err.status < 500) ? err.status : 502;
       if (status >= 500) logError(err);
-      sendJson(res, status, { error: String(err.message ?? err), ...(err.errors ? { errors: err.errors } : {}) });
+      sendJson(res, status, {
+        error: String(err.message ?? err),
+        ...(err.errors ? { errors: err.errors } : {}),
+        ...(err.setup ? { setup: err.setup } : {}),
+      });
     }
     return true;
   };

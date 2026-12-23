@@ -99,7 +99,7 @@ export function renderSettings(config = {}, { path = "config.json" } = {}) {
   <section class="panel">
     <h2>Cards</h2>
     ${field({ path: "hideLabels", label: "Hidden labels", value: (config.hideLabels ?? []).join(", "), placeholder: "agent, wip", hint: "Comma-separated label names to leave off cards" })}
-    ${field({ path: "jiraBaseUrl", label: "Jira URL", value: config.jiraBaseUrl ?? "", placeholder: "https://acme.atlassian.net", hint: "Adds a ↗ link next to Jira keys" })}
+    ${field({ path: "jiraBaseUrl", label: "Jira URL", value: config.jiraBaseUrl ?? "", placeholder: "https://acme.atlassian.net", hint: "Adds a ↗ link next to Jira keys, and the issue icons of the Jira preview" })}
   </section>
 
   <section class="panel">
