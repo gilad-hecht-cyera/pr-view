@@ -285,7 +285,7 @@ function board(columns, cards, ctx, tone) {
 
 function teamRow(c, ctx) {
   const { pr, title } = c;
-  return `<li class="row">
+  return `<li class="row" data-pr="${esc(prKey(pr))}">
   <button type="button" class="copy num" data-copy="${pr.number}" title="Copy PR number">${pr.number}</button>
   ${jiraChip(title.jira, ctx)}
   <a class="title" href="${esc(pr.url)}" target="${esc(tabName(pr))}">${title.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${esc(title.text)}<span class="go" aria-hidden="true">↗</span></a>
@@ -393,6 +393,7 @@ export function render(model, config = {}, { generatedAt = new Date(), version =
 ${enabled(config, "sendToAgent") ? AGENT_DIALOG : ""}
 ${enabled(config, "defer") ? deferMenu(config) : ""}
 ${jiraPreviewOn(config) ? JIRA_POPOVER : ""}
+${enabled(config, "keyboard") ? keysDialog(config) + KEYS_HINT : ""}
 
 <footer class="legend">
   <span><span class="av av-sm st-approved demo"></span>approved</span>
@@ -400,12 +401,52 @@ ${jiraPreviewOn(config) ? JIRA_POPOVER : ""}
   <span><span class="av av-sm st-commented demo"></span>commented</span>
   <span><span class="av av-sm st-requested demo"></span>requested</span>
   <span class="spacer"></span>
-  <span>${jiraPreviewOn(config) ? "Click a PR number to copy it, a Jira key to preview it (⌥ copies)" : "Click a PR number or Jira key to copy it"} · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh</span>
+  <span>${jiraPreviewOn(config) ? "Click a PR number to copy it, a Jira key to preview it (⌥ copies)" : "Click a PR number or Jira key to copy it"} · ${enabled(config, "sendToAgent") ? "✦ sends the PR's issues to an agent · " : ""}${enabled(config, "defer") ? `${TIMER_ICON} defers it · ` : ""}click anywhere else to open the PR · <kbd>r</kbd> refresh${enabled(config, "keyboard") ? " · <kbd>?</kbd> keyboard" : ""}</span>
 </footer>
 </body>
 </html>
 `;
 }
+
+function keyGroup(name, rows) {
+  const items = rows.filter(Boolean).map(([keys, what]) => `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</dt><dd>${esc(what)}</dd>`);
+  return `<section><h3>${esc(name)}</h3><dl>${items.join("")}</dl></section>`;
+}
+
+function keysDialog(config) {
+  const on = (key, row) => (enabled(config, key) ? row : null);
+  const move = keyGroup("Move", [
+    [["j", "↓"], "Next card in the column, then the lane below"],
+    [["k", "↑"], "Previous card in the column, then the lane above"],
+    [["h", "←"], "Column to the left"],
+    [["l", "→"], "Column to the right"],
+    [["g g", "Home"], "First card"],
+    [["G", "End"], "Last card"],
+    [["Esc"], "Clear the selection"],
+  ]);
+  const act = keyGroup("Selected PR", [
+    [["↵", "o"], "Open the PR"],
+    [["y"], "Copy the PR number"],
+    on("jira", [["Y"], "Copy the Jira key"]),
+    on("sendToAgent", [["s"], "Send to agent (✦)"]),
+    on("defer", [["d"], "Defer: j k or 1–4 to pick, ↵ to confirm"]),
+    on("defer", [["u"], "Bring a deferred PR back"]),
+  ]);
+  const board = keyGroup("Board", [
+    [["r"], "Refresh now"],
+    on("addPr", [["a"], "Add a PR to review (Esc leaves the box)"]),
+    on("teamQueue", [["t"], "Open or close the Team queue"]),
+    on("defer", [["D"], "Open or close Deferred"]),
+    [[","], "Settings"],
+    [["?"], "This help"],
+  ]);
+  return `<dialog id="keys-dialog" class="keys-dialog" aria-labelledby="keys-title">
+  <header><b id="keys-title">Keyboard</b><span class="spacer"></span><button type="button" data-close aria-label="Close">Esc</button></header>
+  <div class="keys-grid">${move}${act}${board}</div>
+</dialog>`;
+}
+
+const KEYS_HINT = `<div id="keys-hint" class="keys-hint" aria-hidden="true"></div>`;
 
 const ADD_PR_FORM = `<form id="add-pr" class="add-pr" title="Requests your review on GitHub, so the PR lands in To review. The author will see it.">
     <input name="pr" type="text" placeholder="Add PR to review: URL or owner/repo#123" autocomplete="off" spellcheck="false" required>

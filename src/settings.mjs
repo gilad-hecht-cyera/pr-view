@@ -54,6 +54,12 @@ export const FEATURES = [
     description: "Keep each stack of your PRs together in its column, base on top, with an arrow from each base to the PR stacked on it.",
     default: true,
   },
+  {
+    key: "keyboard",
+    label: "Keyboard",
+    description: "Move between cards with j k h l or the arrows and act on the selected PR. ? lists the keys. Off leaves only r to refresh, for vim-style browser extensions.",
+    default: true,
+  },
 ];
 
 export const NOTIFY_ROLES = ["mine", "reviewing", "team"];

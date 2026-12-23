@@ -21,7 +21,7 @@ scripts/launchd.sh restart     # after pulling changes
 scripts/launchd.sh uninstall
 ```
 
-Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now. Click your avatar to open [Settings](#settings).
+Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now. Click your avatar to open [Settings](#settings). Press `?` for the [keyboard](#keyboard) keys.
 
 ### Token
 
@@ -67,6 +67,28 @@ On each card:
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
 - My PRs with something to fix (changes requested, threads waiting on me, failing CI or conflicts) show ✦. See [Send to agent](#send-to-agent).
 - ⏲ on a card in Mine or Reviewing defers it. See [Defer](#defer).
+
+## Keyboard
+
+The board works without a mouse. Press `?` to see every key. A bar in the bottom right corner shows the keys for the selected PR.
+
+| Key           | Does                                                        |
+|---------------|-------------------------------------------------------------|
+| `j` `k` `↓` `↑` | Next or previous card in the column, then the lane below or above |
+| `h` `l` `←` `→` | Nearest card in the column to the left or right           |
+| `gg` `G`      | First or last card (`Home` and `End` too)                   |
+| `↵` `o`       | Open the PR                                                 |
+| `y` `Y`       | Copy the PR number or the Jira key                          |
+| `s`           | Send to agent (✦)                                           |
+| `d` `u`       | Defer, or bring a deferred PR back                          |
+| `D` `t`       | Open or close Deferred or the Team queue                    |
+| `a`           | Go to the Add PR box, `Esc` to leave it                     |
+| `r` `,`       | Refresh, or open Settings                                   |
+| `Esc`         | Clear the selection                                         |
+
+The first move selects the first card on screen. In the defer menu, `j` and `k` move, `1` to `4` pick a length and `↵` picks the one you are on. Clicking a card also selects it.
+
+The selection follows its PR when the board updates. When the PR leaves the board, for example because you deferred or merged it, the card that took its place is selected. Keys only work while no text box or dialog has focus, and never with ⌘, Ctrl or ⌥, so browser shortcuts keep working. If a browser extension such as Vimium uses the same keys, turn off `features.keyboard`; `r` still refreshes.
 
 ## Send to agent
 
@@ -165,6 +187,7 @@ Parts of the board beyond the basics can be turned off under `features`. Turn on
 | `sendToAgent`   | on      | ✦ on cards, the Claude/Codex switch and the dialog. Off also refuses the agent routes |
 | `defer`         | on      | The timer on cards and the Deferred section. Off puts deferred PRs back on the board and refuses the defer routes |
 | `stackArrows`   | on      | Stacks kept together in their column with arrows between them. Off keeps newest-first order |
+| `keyboard`      | on      | [Keyboard](#keyboard) navigation, the key bar and `?` help. Off leaves only `r` |
 
 A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
 

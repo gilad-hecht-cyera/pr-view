@@ -54,6 +54,27 @@ describe("render with features", () => {
     assert.match(html, /href="\/settings"/);
   });
 
+  it("adds the keyboard help and hint, listing only the keys of features that are on", () => {
+    const html = board({});
+    assert.match(html, /<dialog id="keys-dialog"/);
+    assert.match(html, /id="keys-hint"/);
+    assert.match(html, /<kbd>\?<\/kbd> keyboard/);
+    for (const key of ["Y", "s", "d", "u", "D", "a", "t"]) assert.match(html, new RegExp(`<dt><kbd>${key}</kbd></dt>`), key);
+    const fewer = board({ features: { jira: false, sendToAgent: false, defer: false, addPr: false, teamQueue: false } });
+    for (const key of ["Y", "s", "d", "u", "D", "a", "t"]) assert.doesNotMatch(fewer, new RegExp(`<dt><kbd>${key}</kbd></dt>`), key);
+    assert.match(fewer, /<dt><kbd>j<\/kbd> <kbd>↓<\/kbd><\/dt>/);
+  });
+
+  it("leaves out the keyboard help and hint when the keyboard is off", () => {
+    const html = board({ features: { keyboard: false } });
+    assert.doesNotMatch(html, /keys-dialog|keys-hint|<kbd>\?<\/kbd>/);
+    assert.match(html, /<kbd>r<\/kbd> refresh/);
+  });
+
+  it("marks team rows with their PR so the keyboard can reach them", () => {
+    assert.match(board({}), /<li class="row" data-pr="o\/r#\d+">/);
+  });
+
   it("leaves out what is turned off, with the same script", () => {
     const features = { addPr: false, notifications: false, jira: false, teamQueue: false };
     const html = board({ features });

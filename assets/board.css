@@ -424,3 +424,39 @@ details.group .hint { color: var(--faint); font-size: 12px; }
 .jira-setup { padding-left: 22px; }
 .jira-setup li { margin: 6px 0; }
 .copy.cmd { font: 12px var(--mono); padding: 3px 8px; background: var(--bg2); }
+.card[data-pr], .row[data-pr] { scroll-margin: 110px 0 64px; }
+.card.kb-cursor, .row.kb-cursor {
+  outline: 2px solid var(--violet); outline-offset: 2px; background: var(--card-hi);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--violet) 14%, transparent), 0 10px 28px #0005;
+}
+.card.kb-cursor { opacity: 1; }
+.card.kb-cursor .go, .row.kb-cursor .go { opacity: 1; transform: none; }
+.deferred .card.kb-cursor { filter: none; opacity: 1; }
+.keys-hint {
+  position: fixed; right: 16px; bottom: 14px; z-index: 40; display: flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px; font-size: 11px; color: var(--muted);
+  background: color-mix(in srgb, var(--card) 88%, transparent); border: 1px solid var(--line);
+  backdrop-filter: blur(10px); box-shadow: 0 6px 20px #0004; pointer-events: none;
+}
+.keys-hint:empty { display: none; }
+.keys-hint i { color: var(--faint); font-style: normal; }
+.keys-hint kbd, .keys-dialog kbd {
+  font: 600 11px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+  color: var(--text); background: var(--bg2);
+}
+.keys-dialog {
+  width: min(860px, 94vw); padding: 0; border: 1px solid var(--line); border-radius: 16px;
+  color: var(--text); background: var(--card); box-shadow: 0 24px 70px #0009;
+}
+.keys-dialog::backdrop { background: #0009; backdrop-filter: blur(3px); }
+.keys-dialog header { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.keys-dialog header b { font-size: 15px; }
+.keys-dialog header button {
+  font: 600 11px var(--mono); color: var(--muted); background: none; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px;
+}
+.keys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; padding: 14px 18px 18px; }
+.keys-grid h3 { margin: 0 0 8px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
+.keys-grid dl { display: grid; grid-template-columns: max-content 1fr; gap: 7px 12px; margin: 0; font-size: 13px; align-items: baseline; }
+.keys-grid dt { white-space: nowrap; }
+.keys-grid dd { margin: 0; color: var(--muted); }
