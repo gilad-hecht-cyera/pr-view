@@ -32,6 +32,12 @@ export const FEATURES = [
     default: true,
   },
   {
+    key: "jiraPreview",
+    label: "Jira preview",
+    description: "Colours Jira keys by issue type, and clicking one shows the issue's status, labels and description in a popover. ⌥-click copies the key. Needs acli, the Atlassian CLI, signed in: brew tap atlassian/homebrew-acli && brew install acli, then acli jira auth login --web.",
+    default: false,
+  },
+  {
     key: "sendToAgent",
     label: "Send to agent",
     description: "✦ on your PRs with something to fix builds a prompt from their open issues and starts Claude or Codex in your checkout, or copies the prompt.",
@@ -53,6 +59,12 @@ export const FEATURES = [
     key: "customRows",
     label: "Custom rows",
     description: "Your own rows on the board, filled by filters and by dragging cards onto them. Drag a row's title to move the row. Off puts their PRs back.",
+    default: true,
+  },
+  {
+    key: "keyboard",
+    label: "Keyboard",
+    description: "Move between cards with j k h l or the arrows and act on the selected PR. ? lists the keys. Off leaves only r to refresh, for vim-style browser extensions.",
     default: true,
   },
 ];

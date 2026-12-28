@@ -21,7 +21,7 @@ scripts/launchd.sh restart     # after pulling changes
 scripts/launchd.sh uninstall
 ```
 
-Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now. Click your avatar to open [Settings](#settings).
+Logs go to `~/Library/Logs/pr-view.log` when run by launchd. Press `r` or the ↻ button to refresh now. Click your avatar to open [Settings](#settings). Press `?` for the [keyboard](#keyboard) keys.
 
 ### Token
 
@@ -64,11 +64,34 @@ On each card:
 - Avatars are ringed by review state: green ✓ approved, red ± changes, grey … commented, dashed amber ? requested. Bots are small and grey.
 - Hover an avatar to see who it is and when they reviewed.
 - A coloured dot shows CI state. Stacked PRs show `⤷ on #N`, sit together in their column with the base on top, and an arrow runs from each base to the PR stacked on it.
-- Click the PR number or the Jira key to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover).
+- Click the PR number, the Jira key or the branch name (in the bottom row) to copy it (dashed outline and ⧉ on hover, a toast when copied). The `#` is not copied. Clicking anywhere else on the card opens the PR (↗ on hover). With [Jira preview](#jira-preview) on, clicking the Jira key opens the issue in a popover instead, and ⌥-click copies it.
 - Each PR opens in a tab named after it, so clicking the same PR again switches to that tab instead of opening a new one. This only works for tabs opened from the board: browsers do not let pages see other tabs.
 - My PRs that are approved, green and mergeable (GitHub merge state `CLEAN`) show **ready to merge**.
 - My PRs with something to fix (changes requested, threads waiting on me, failing CI or conflicts) show ✦. See [Send to agent](#send-to-agent).
 - ⏲ on a card in Mine or Reviewing defers it. See [Defer](#defer).
+
+## Keyboard
+
+The board works without a mouse. Press `?` to see every key. A bar in the bottom right corner shows the keys for the selected PR.
+
+| Key           | Does                                                        |
+|---------------|-------------------------------------------------------------|
+| `j` `k` `↓` `↑` | Next or previous card in the column, then the lane below or above |
+| `h` `l` `←` `→` | Nearest card in the column to the left or right           |
+| `gg` `G`      | First or last card (`Home` and `End` too)                   |
+| `↵` `o`       | Open the PR                                                 |
+| `y` `Y`       | Copy the PR number or the Jira key                          |
+| `b`           | Copy the branch name                                        |
+| `s`           | Send to agent (✦)                                           |
+| `d` `u`       | Defer, or bring a deferred PR back                          |
+| `D` `t`       | Open or close Deferred or the Team queue                    |
+| `a`           | Go to the Add PR box, `Esc` to leave it                     |
+| `r` `,`       | Refresh, or open Settings                                   |
+| `Esc`         | Clear the selection                                         |
+
+The first move selects the first card on screen. In the defer menu, `j` and `k` move, `1` to `4` pick a length and `↵` picks the one you are on. Clicking a card also selects it.
+
+The selection follows its PR when the board updates. When the PR leaves the board, for example because you deferred or merged it, the card that took its place is selected. Keys only work while no text box or dialog has focus, and never with ⌘, Ctrl or ⌥, so browser shortcuts keep working. If a browser extension such as Vimium uses the same keys, turn off `features.keyboard`; `r` still refreshes.
 
 ## Send to agent
 
@@ -95,6 +118,29 @@ This needs macOS and a checkout for each repo in the config:
   "agentTerminal": "Terminal"
 }
 ```
+
+## Jira preview
+
+Off by default. Turn it on with `pr-view settings set features.jiraPreview=true` or in Settings.
+
+- Each Jira key on the board shows its issue type: Jira's own icon, and the key coloured red for bugs, blue for tasks and sub-tasks, green for stories and purple for epics. High and highest priority issues also show Jira's priority arrows. Hover a key to see its type, status and title.
+- Clicking a key opens a small popover under it with the issue's title, status, type, priority, assignee, labels and description, scrolling when the description is long. The key at its top copies it, and **Open in Jira ↗** opens the issue. Esc, ✕, a click outside or a second click on the key closes it.
+- ⌥-click on a key copies it without opening the popover.
+- Issues with comments show a speech bubble and the count next to the key, and in the popover. Clicking it opens the issue in Jira at the latest comment; hover it to see who wrote that and when. pr-view doesn't show the comments themselves.
+
+The server reads issues with [acli](https://developer.atlassian.com/cloud/acli/guides/install-acli/), the Atlassian CLI, so pr-view needs no Jira token of its own. Install it and sign in once:
+
+```sh
+brew tap atlassian/homebrew-acli
+brew install acli
+acli jira auth login --web
+```
+
+The server looks for `acli` on your login shell's PATH. If it is missing or signed out, the popover shows these steps with a copy button for each.
+
+`acli` takes about a second per issue, so the server loads the issues of every PR on the board in the background, four at a time, after each poll. It refreshes each one every 15 minutes, and retries failures after 5. When an issue changes, open boards update. Opening an issue that is due a refresh shows the copy it has at once and refreshes it in the background.
+
+The icons come from your Jira site, so they need `jiraBaseUrl`. Without it, keys show a coloured square instead.
 
 ## Defer
 
@@ -152,10 +198,12 @@ Parts of the board beyond the basics can be turned off under `features`. Turn on
 | `addPr`         | on      | The Add PR box. Off also refuses `POST /api/review-request`         |
 | `notifications` | on      | The 🔕/🔔 button, and sending notifications to open tabs            |
 | `jira`          | on      | Jira keys on cards                                                  |
+| `jiraPreview`   | off     | Jira keys coloured by issue type; clicking one opens the issue in a popover. Needs `acli`, see [Jira preview](#jira-preview). Off also refuses `GET /api/jira/:key` |
 | `sendToAgent`   | on      | ✦ on cards, the Claude/Codex switch and the dialog. Off also refuses the agent routes |
 | `defer`         | on      | The timer on cards and the Deferred section. Off puts deferred PRs back on the board and refuses the defer routes |
 | `stackArrows`   | on      | Stacks kept together in their column with arrows between them. Off keeps newest-first order |
 | `customRows`    | on      | Your own rows, dragging cards onto them and dragging rows to reorder. Off puts their PRs back and refuses the move routes; the order of the built-in rows still applies |
+| `keyboard`      | on      | [Keyboard](#keyboard) navigation, the key bar and `?` help. Off leaves only `r` |
 
 A lane with `"enabled": false` is kept in the config but not used: its PRs go to the default lane.
 
@@ -167,7 +215,7 @@ A lane with `"enabled": false` is kept in the config but not used: its PRs go to
 | `rows`           | Rows top to bottom: `mine`, `reviewing`, `deferred`, `team` or `{ name, branch?, label?, base?, author?, repo? }`, see [Custom rows](#custom-rows) |
 | `defaultLane`    | Lane for PRs that match nothing                                |
 | `hideLabels`     | Label names to leave off cards                                 |
-| `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys  |
+| `jiraBaseUrl`    | e.g. `https://acme.atlassian.net`, adds a ↗ link next to keys and the icons of [Jira preview](#jira-preview) |
 | `extraQualifiers`| Appended to every search, e.g. `org:acme`                      |
 | `pollSeconds`    | How often the server polls GitHub                              |
 | `pulseSeconds`   | How often the PRs on the board are checked between polls (default 15, 0 for off) |
@@ -194,12 +242,15 @@ JSON routes for scripts and agents, on the same port:
 | `GET /api/events`              | Changes seen between polls, oldest first             |
 | `GET /api/wait`                | Blocks until a PR condition is met or can't be       |
 | `POST /api/review-request`     | `{ "pr": "<url or owner/repo#n>" }` requests my review |
+| `GET /api/jira/:key`           | Status, labels and description of a Jira issue, via `acli` |
 | `POST /api/defer`              | `{ "pr": "...", "days"?: 3 }` defers a PR, returns `until` |
 | `POST /api/undefer`            | `{ "pr": "..." }` brings a deferred PR back          |
 | `POST /api/move`               | `{ "pr": "...", "row": "QA" }` moves a PR to a custom row; `"row": null` brings it home |
 | `POST /api/rows/move`          | `{ "row": "QA", "before": "mine" }` moves a row; `"before": null` moves it to the bottom |
 | `GET /api/settings`            | Settings, features with their state, unknown keys    |
 | `PUT /api/settings`            | Replaces the settings with the JSON body             |
+
+In `/api/prs`, each of my PRs stacked on another of mine has `stackedOn`, the base PR's key (`owner/repo#n`), and each deferred PR has `deferredUntil`.
 
 A `PUT /api/settings` with bad values gets a 400 with `errors`: a list of `{ path, message }`, such as `{ "path": "lanes[0].name", "message": "is required" }`. Nothing is saved.
 
@@ -241,6 +292,8 @@ pr-view comments <pr> [--since <iso>] [--author baz] [--all]
 pr-view events [<pr>] [--since <cursor> --boot <id>] [--kind ready,ci_failed]
 pr-view prs [--role mine|reviewing|team]
 pr-view add <pr>
+pr-view defer <pr> [--days 3]
+pr-view undefer <pr>
 pr-view settings [set <key>=<value>... | unset <key>...]
 ```
 

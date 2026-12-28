@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { GROUPS } from "../assets/keys.js";
 import { splitDeferred } from "../src/defer.mjs";
 import { buildModel } from "../src/model.mjs";
 import { splitRows } from "../src/moves.mjs";
@@ -55,12 +56,85 @@ describe("render with features", () => {
     assert.match(html, /href="\/settings"/);
   });
 
+  it("adds the keyboard help and hint, listing only the keys of features that are on", () => {
+    const html = board({});
+    assert.match(html, /<dialog id="keys-dialog"/);
+    assert.match(html, /id="keys-hint"/);
+    assert.match(html, /<kbd>\?<\/kbd> keyboard/);
+    for (const key of ["Y", "s", "d", "u", "D", "a", "t"]) assert.match(html, new RegExp(`<dt><kbd>${key}</kbd></dt>`), key);
+    const fewer = board({ features: { jira: false, sendToAgent: false, defer: false, addPr: false, teamQueue: false } });
+    for (const key of ["Y", "s", "d", "u", "D", "a", "t"]) assert.doesNotMatch(fewer, new RegExp(`<dt><kbd>${key}</kbd></dt>`), key);
+    assert.match(fewer, /<dt><kbd>j<\/kbd> <kbd>↓<\/kbd><\/dt>/);
+  });
+
+  it("leaves out the keyboard help and hint when the keyboard is off", () => {
+    const html = board({ features: { keyboard: false } });
+    assert.doesNotMatch(html, /keys-dialog|keys-hint|<kbd>\?<\/kbd>/);
+    assert.match(html, /<kbd>r<\/kbd> refresh/);
+  });
+
+  it("shows each card's branch as a copy button, escaped", () => {
+    const branchy = pr({ author: user(ME), headRefName: `me/ABC-1/"x"<y>` });
+    const html = render(buildModel({ viewer, results: { mine: [branchy] } }, {}), {});
+    assert.match(html, /class="copy branch" data-copy="me\/ABC-1\/&quot;x&quot;&lt;y&gt;" title="Copy branch me\/ABC-1\/&quot;x&quot;&lt;y&gt;">me\/ABC-1\/&quot;x&quot;&lt;y&gt;<\/button>/);
+    assert.match(html, /<dt><kbd>b<\/kbd><\/dt><dd>Copy the branch name<\/dd>/);
+  });
+
+  it("marks team rows with their PR so the keyboard can reach them", () => {
+    assert.match(board({}), /<li class="row" data-pr="o\/r#\d+">/);
+  });
+
   it("leaves out what is turned off, with the same script", () => {
     const features = { addPr: false, notifications: false, jira: false, teamQueue: false };
     const html = board({ features });
     assert.doesNotMatch(html, /id="add-pr"|id="notify"|class="copy jira"|details class="group team"/);
     assert.match(html, /href="\/settings"/);
     assert.deepEqual(scripts(html), scripts(board({})));
+  });
+
+  it("keeps Jira keys as copy buttons until the Jira preview is turned on", () => {
+    const html = board({});
+    assert.doesNotMatch(html, /data-jira=|id="jira-pop"/);
+    assert.match(html, /Click a PR number, Jira key or branch to copy it/);
+  });
+
+  it("makes Jira keys open the preview panel when it is on", () => {
+    const html = board({ features: { jiraPreview: true } });
+    assert.match(html, /class="copy jira peek" data-jira="ABC-9"/);
+    assert.doesNotMatch(html, /class="copy jira" data-copy="ABC-9"/);
+    assert.match(html, /<div id="jira-pop" class="jira-pop"[^>]*hidden>/);
+    assert.match(html, /a Jira key to preview it \(⌥ copies\)/);
+  });
+
+  it("leaves out the preview when Jira keys are off", () => {
+    const html = board({ features: { jira: false, jiraPreview: true } });
+    assert.doesNotMatch(html, /data-jira=|id="jira-pop"|preview it/);
+  });
+
+  it("colours a loaded Jira key by issue type, with its icon and a flag for high priority", () => {
+    const issues = {
+      "ABC-9": { key: "ABC-9", summary: "Crash <on> save", type: "Bug", tone: "bug", typeIcon: "https://j/bug.svg", priority: "Highest", priorityIcon: "https://j/highest.svg", status: { name: "To Do" } },
+    };
+    const config = { features: { jiraPreview: true } };
+    const html = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: (key) => issues[key] ?? null });
+    assert.match(html, /class="copy jira peek tone-bug" data-jira="ABC-9" title="Bug · To Do: Crash &lt;on&gt; save \(⌥-click copies\)"><img class="jira-icon" src="https:\/\/j\/bug.svg"[^>]*>ABC-9<img class="jira-icon" src="https:\/\/j\/highest.svg" alt="Highest priority"/);
+    issues["ABC-9"] = { ...issues["ABC-9"], priority: "Medium", typeIcon: null };
+    const calm = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: (key) => issues[key] ?? null });
+    assert.match(calm, /data-jira="ABC-9" title="[^"]*"><i class="jira-dot" aria-hidden="true"><\/i>ABC-9<\/button>/);
+    assert.doesNotMatch(calm, /<a class="jira-comments"|<span class="jira-comments"/);
+  });
+
+  it("links a loaded Jira key's comment count to the latest comment", () => {
+    const comments = { count: 2, url: "https://j/browse/ABC-9?focusedCommentId=7", latestAt: "2026-12-22T19:00:00.000Z", latestBy: "Bo <x>" };
+    const config = { features: { jiraPreview: true } };
+    const issue = { key: "ABC-9", summary: "s", type: "Task", tone: "task", comments };
+    const html = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, {
+      jiraIssue: () => issue,
+      now: Date.parse("2026-12-22T21:00:00.000Z"),
+    });
+    assert.match(html, /<a class="jira-comments" href="https:\/\/j\/browse\/ABC-9\?focusedCommentId=7" target="jira:ABC-9" title="2 comments, latest by Bo &lt;x&gt; 2h ago. Open in Jira"><svg class="comment-icon"[^>]*>.*?<\/svg>2<\/a>/);
+    const bare = render(buildModel({ viewer, results: { mine: [mine] } }, config), config, { jiraIssue: () => ({ ...issue, comments: { ...comments, url: null } }) });
+    assert.match(bare, /<span class="jira-comments" title="2 comments, latest by Bo &lt;x&gt; [^"]*">/);
   });
 });
 
@@ -91,6 +165,8 @@ describe("renderSettings", () => {
     for (const f of FEATURES) assert.match(html, new RegExp(`data-feature="${f.key}" data-default="${f.default}"`));
     assert.match(html, /data-feature="teamQueue" data-default="true" >/);
     assert.match(html, /data-feature="jira" data-default="true" checked>/);
+    assert.match(html, /data-feature="jiraPreview" data-default="false" >/);
+    assert.match(html, /brew install acli/);
   });
 
   it("fills lanes, labels and notify from the config, escaped", () => {
@@ -307,6 +383,11 @@ describe("custom rows", () => {
     assert.match(qa, /data-agent-pr=/);
     assert.match(group(html, "Later"), /You haven't reviewed/);
     assert.match(group(page(config), "Later"), /Drag cards here/);
+  });
+
+  it("makes each custom row its own group for the keyboard", () => {
+    assert.match(group(page(config), "QA &lt;b&gt;"), /<div class="row-cards">/);
+    assert.ok(GROUPS.split(", ").includes(".row-cards"));
   });
 
   it("still counts PRs in custom rows in the header and the tab title", () => {
