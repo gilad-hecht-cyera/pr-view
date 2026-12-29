@@ -140,13 +140,22 @@ export function classifyReviewing(mine) {
   return "done";
 }
 
+const RULE_MATCHERS = {
+  branch: (pr, text) => pr.headRefName.includes(text),
+  label: (pr, name) => pr.labels?.nodes?.some((label) => label.name === name),
+  base: (pr, text) => pr.baseRefName.includes(text),
+  author: (pr, login) => pr.author?.login?.toLowerCase() === login.toLowerCase(),
+  repo: (pr, text) => pr.repository.nameWithOwner.includes(text),
+};
+
+export const RULE_KEYS = Object.keys(RULE_MATCHERS);
+
+export function matchesRule(pr, rule) {
+  return Object.entries(RULE_MATCHERS).some(([key, matches]) => rule[key] && matches(pr, rule[key]));
+}
+
 export function matchLane(pr, lanes) {
-  for (const lane of lanes) {
-    if (lane.branch && pr.headRefName.includes(lane.branch)) return lane.name;
-    if (lane.label && pr.labels?.nodes?.some((l) => l.name === lane.label)) return lane.name;
-    if (lane.base && pr.baseRefName.includes(lane.base)) return lane.name;
-  }
-  return null;
+  return lanes.find((lane) => matchesRule(pr, lane))?.name ?? null;
 }
 
 export function relativeTime(iso, now = Date.now()) {

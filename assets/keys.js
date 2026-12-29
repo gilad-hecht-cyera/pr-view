@@ -1,5 +1,5 @@
 const ITEMS = ".card[data-pr], .row[data-pr]";
-const GROUPS = ".board, .deferred-cards, .rows";
+export const GROUPS = ".board, .row-cards, .deferred-cards, .rows";
 const CURSOR = "kb-cursor";
 const CURSOR_KEY = "pr-view:cursor";
 const CHORD_MS = 900;

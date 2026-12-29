@@ -1,6 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { prKey } from "./events.mjs";
+import { createKeyedFile } from "./keyed-file.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PRESET_DAYS = [1, 3, 7, 14];
@@ -15,57 +14,37 @@ export function deferPresets(defaultDays) {
   return [...new Set([...PRESET_DAYS, defaultDays])].sort((a, b) => a - b);
 }
 
-function parseEntries(text) {
-  return Object.entries(JSON.parse(text))
-    .filter(([, until]) => typeof until === "string" && !Number.isNaN(Date.parse(until)))
-    .map(([key, until]) => [key.toLowerCase(), new Date(until).toISOString()]);
-}
-
-async function writeAtomically(path, text) {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(`${path}.tmp`, text);
-  await rename(`${path}.tmp`, path);
+function parseUntil(until) {
+  return typeof until === "string" && !Number.isNaN(Date.parse(until)) ? new Date(until).toISOString() : undefined;
 }
 
 export function createDeferrals({ path, now = Date.now, warn = console.warn }) {
-  let entries = new Map();
-  let saving = Promise.resolve();
-
+  const file = createKeyedFile({ path, parseValue: parseUntil, warn });
   const isActive = (until) => Date.parse(until) > now();
-  const prune = () => {
-    for (const [key, until] of entries) if (!isActive(until)) entries.delete(key);
-  };
 
   function save() {
-    prune();
-    const text = `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`;
-    saving = saving.catch(() => {}).then(() => writeAtomically(path, text));
-    return saving;
+    file.keepOnly(isActive);
+    return file.save();
   }
 
   return {
     async load() {
-      try {
-        entries = new Map(parseEntries(await readFile(path, "utf8")));
-      } catch (err) {
-        if (err.code !== "ENOENT") warn(`Ignoring ${path}: ${err.message}`);
-        entries = new Map();
-      }
-      prune();
+      await file.load();
+      file.keepOnly(isActive);
     },
     until(key) {
-      const until = entries.get(key.toLowerCase());
+      const until = file.get(key);
       return until && isActive(until) ? until : null;
     },
     async defer(key, days) {
       const until = new Date(now() + days * DAY_MS).toISOString();
-      entries.set(key.toLowerCase(), until);
+      file.set(key, until);
       await save();
       return until;
     },
     async undefer(key) {
-      prune();
-      const wasDeferred = entries.delete(key.toLowerCase());
+      file.keepOnly(isActive);
+      const wasDeferred = file.delete(key);
       await save();
       return wasDeferred;
     },
